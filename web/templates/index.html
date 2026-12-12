@@ -308,9 +308,36 @@ tr.new-row{animation:flash .8s ease}
 .pagination{
   display:flex; align-items:center; justify-content:space-between; padding:14px 16px;
   border-top:1px solid var(--border); background:var(--bg-2);
+  gap:12px; flex-wrap:wrap;
 }
 .pagination-info{font-size:13px; color:var(--muted)}
 .pagination-info strong{color:var(--text); font-weight:600}
+.pagination-controls{display:flex; align-items:center; gap:6px; flex-wrap:wrap; justify-content:center}
+.pagination-pages{display:flex; align-items:center; gap:4px}
+.page-btn{
+  min-width:32px; height:32px; padding:0 6px;
+  display:inline-flex; align-items:center; justify-content:center;
+  font-size:13px; border-radius:6px;
+  border:1px solid var(--border); background:var(--bg-3); color:var(--text);
+  cursor:pointer; transition:all .15s; user-select:none;
+}
+.page-btn:hover:not(:disabled):not(.active){
+  background:var(--hover); border-color:var(--hover-border);
+}
+.page-btn.active{
+  background:var(--accent); border-color:var(--accent); color:#fff;
+  font-weight:600; cursor:default;
+}
+.page-btn:disabled,
+button:disabled,
+.btn:disabled{
+  opacity:0.4; cursor:not-allowed; pointer-events:none;
+}
+.page-ellipsis{
+  display:inline-flex; align-items:center; justify-content:center;
+  min-width:24px; height:32px; color:var(--muted); font-size:13px; user-select:none;
+}
+.pagination-size{display:flex; align-items:center; gap:8px}
 
 /* Mobile card layout */
 .log-cards{display:none}
@@ -358,6 +385,10 @@ tr.new-row{animation:flash .8s ease}
   /* Show cards, hide table */
   table{display:none}
   .log-cards{display:block}
+  .pagination{flex-direction:column; align-items:stretch; text-align:center}
+  .pagination-info{text-align:center}
+  .pagination-controls{justify-content:center}
+  .pagination-size{justify-content:center}
 }
 @media (max-width: 520px){
   header.top{
@@ -681,7 +712,18 @@ tr.new-row{animation:flash .8s ease}
         <div class="pagination-info">
           Showing <strong id="paginationStart">0</strong> to <strong id="paginationEnd">0</strong> of <strong id="paginationTotal">0</strong> logs
         </div>
-        <div style="display:flex; align-items:center; gap:8px">
+        <div class="pagination-controls" id="paginationControls">
+          <button class="btn btn-sm" id="btnPrevPage" type="button" disabled title="Previous page">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="15 18 9 12 15 6"></polyline></svg>
+            Prev
+          </button>
+          <div class="pagination-pages" id="paginationPages"></div>
+          <button class="btn btn-sm" id="btnNextPage" type="button" disabled title="Next page">
+            Next
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="9 18 15 12 9 6"></polyline></svg>
+          </button>
+        </div>
+        <div class="pagination-size">
           <span style="font-size:13px; color:var(--muted)">Per page:</span>
           <select id="pageSize" style="width:80px; padding:4px 8px">
             <option value="10">10</option>
@@ -877,6 +919,8 @@ tr.new-row{animation:flash .8s ease}
     categories: [],
     filters: { q: '', level: '', category_id: '', dateFrom: '', pinned: false, hasFile: false },
     pageSize: 20,
+    currentPage: 1,
+    totalLogs: 0,
     editingLogId: null,
     editingCatId: null,
   };
@@ -991,9 +1035,17 @@ tr.new-row{animation:flash .8s ease}
   }
 
   async function loadLogs() {
+    if (!state.currentPage || state.currentPage < 1) state.currentPage = 1;
     const res = await api('/api/logs?' + buildCurrentLogQuery());
     state.logs = res.logs || [];
     state.totalLogs = res.total || 0;
+
+    const totalPages = Math.max(1, Math.ceil(state.totalLogs / state.pageSize));
+    if (state.currentPage > totalPages) {
+      state.currentPage = totalPages;
+      return loadLogs();
+    }
+
     currentLogSignature = buildLogsSignature(state.logs, res.total || 0);
     renderLogs();
     updatePagination();
@@ -1068,6 +1120,7 @@ tr.new-row{animation:flash .8s ease}
       e.stopPropagation();
       $('#filterLevel').value = l.level;
       state.filters.level = l.level;
+      state.currentPage = 1;
       loadLogs();
     });
     metaLeft.appendChild(levelBadge);
@@ -1078,6 +1131,7 @@ tr.new-row{animation:flash .8s ease}
       if (l.category_id) {
         $('#filterCategory').value = String(l.category_id);
         state.filters.category_id = String(l.category_id);
+        state.currentPage = 1;
         loadLogs();
       }
     });
@@ -1158,13 +1212,98 @@ tr.new-row{animation:flash .8s ease}
     return card;
   }
 
+  function goToPage(page) {
+    const totalPages = Math.max(1, Math.ceil((state.totalLogs || 0) / state.pageSize));
+    const target = Math.max(1, Math.min(page, totalPages));
+    if (target === state.currentPage) return;
+    state.currentPage = target;
+    loadLogs();
+  }
+
+  function getPaginationRange(current, total) {
+    if (total <= 7) {
+      const range = [];
+      for (let i = 1; i <= total; i++) range.push(i);
+      return range;
+    }
+    const range = [];
+    if (current <= 4) {
+      for (let i = 1; i <= 5; i++) range.push(i);
+      range.push('...');
+      range.push(total);
+    } else if (current >= total - 3) {
+      range.push(1);
+      range.push('...');
+      for (let i = total - 4; i <= total; i++) range.push(i);
+    } else {
+      range.push(1);
+      range.push('...');
+      range.push(current - 1);
+      range.push(current);
+      range.push(current + 1);
+      range.push('...');
+      range.push(total);
+    }
+    return range;
+  }
+
+  function renderPaginationPages(totalPages) {
+    const container = $('#paginationPages');
+    if (!container) return;
+    container.innerHTML = '';
+    
+    if (totalPages <= 1) {
+      if (totalPages === 1 && (state.totalLogs || 0) > 0) {
+        const btn = el('button', { class: 'page-btn active', type: 'button' }, ['1']);
+        container.appendChild(btn);
+      }
+      return;
+    }
+
+    const pages = getPaginationRange(state.currentPage, totalPages);
+    for (const p of pages) {
+      if (p === '...') {
+        const span = el('span', { class: 'page-ellipsis' }, ['…']);
+        container.appendChild(span);
+      } else {
+        const isCurrent = p === state.currentPage;
+        const btn = el('button', {
+          class: 'page-btn' + (isCurrent ? ' active' : ''),
+          type: 'button',
+          title: 'Page ' + p
+        }, [String(p)]);
+        if (isCurrent) {
+          btn.setAttribute('aria-current', 'page');
+        } else {
+          btn.addEventListener('click', () => goToPage(p));
+        }
+        container.appendChild(btn);
+      }
+    }
+  }
+
   function updatePagination() {
     const total = state.totalLogs || 0;
     const count = state.logs.length;
+    const totalPages = Math.max(1, Math.ceil(total / state.pageSize));
     
+    if (state.currentPage > totalPages && totalPages > 0) {
+      state.currentPage = totalPages;
+    }
+
+    const start = total === 0 ? 0 : (state.currentPage - 1) * state.pageSize + 1;
+    const end = total === 0 ? 0 : Math.min((state.currentPage - 1) * state.pageSize + count, total);
+
     $('#paginationTotal').textContent = total;
-    $('#paginationStart').textContent = count > 0 ? '1' : '0';
-    $('#paginationEnd').textContent = count;
+    $('#paginationStart').textContent = start;
+    $('#paginationEnd').textContent = end;
+
+    const prevBtn = $('#btnPrevPage');
+    const nextBtn = $('#btnNextPage');
+    if (prevBtn) prevBtn.disabled = state.currentPage <= 1;
+    if (nextBtn) nextBtn.disabled = state.currentPage >= totalPages || total === 0;
+
+    renderPaginationPages(totalPages);
   }
 
   function renderLogRow(l) {
@@ -1177,6 +1316,7 @@ tr.new-row{animation:flash .8s ease}
       e.stopPropagation();
       $('#filterLevel').value = l.level;
       state.filters.level = l.level;
+      state.currentPage = 1;
       loadLogs();
     });
     tdLevel.appendChild(levelBadge);
@@ -1190,6 +1330,7 @@ tr.new-row{animation:flash .8s ease}
       if (l.category_id) {
         $('#filterCategory').value = String(l.category_id);
         state.filters.category_id = String(l.category_id);
+        state.currentPage = 1;
         loadLogs();
       }
     });
@@ -1326,7 +1467,7 @@ tr.new-row{animation:flash .8s ease}
             b.addEventListener('click', async () => {
               try {
                 const r = await api('/api/logs/' + log.id + '/attachments', { method: 'DELETE' });
-                upsertLog(r.log);
+                await loadLogs();
                 openLogModal(r.log);
                 toast('Attachment removed', 'ok');
               } catch (e) { toast(e.message, 'error'); }
@@ -1384,8 +1525,10 @@ tr.new-row{animation:flash .8s ease}
       }
       // Track this log as locally created to avoid self-notification
       locallyCreatedLogIDs.add(saved.id);
-      upsertLog(saved);
-      renderLogs();
+      if (!state.editingLogId) {
+        state.currentPage = 1;
+      }
+      await loadLogs();
       closeModal('logModal');
       toast('Saved', 'ok');
       loadStats();
@@ -1400,17 +1543,15 @@ tr.new-row{animation:flash .8s ease}
 
   async function pinLog(id) {
     try {
-      const r = await api('/api/logs/' + id + '/pin', { method: 'POST' });
-      upsertLog(r.log);
-      renderLogs();
+      await api('/api/logs/' + id + '/pin', { method: 'POST' });
+      await loadLogs();
     } catch (e) { toast(e.message, 'error'); }
   }
 
   async function deleteLog(id) {
     try {
       await api('/api/logs/' + id, { method: 'DELETE' });
-      removeLog(id);
-      renderLogs();
+      await loadLogs();
       loadStats();
       toast('Deleted', 'ok');
     } catch (e) { toast(e.message, 'error'); }
@@ -1557,41 +1698,65 @@ tr.new-row{animation:flash .8s ease}
   let searchTimer = null;
   $('#searchInput').addEventListener('input', e => {
     state.filters.q = e.target.value.trim();
+    state.currentPage = 1;
     clearTimeout(searchTimer);
     searchTimer = setTimeout(loadLogs, 180);
   });
   
   $('#filterLevel').addEventListener('change', e => {
-    state.filters.level = e.target.value; loadLogs();
+    state.filters.level = e.target.value;
+    state.currentPage = 1;
+    loadLogs();
   });
   
   $('#filterCategory').addEventListener('change', e => {
-    state.filters.category_id = e.target.value; loadLogs();
+    state.filters.category_id = e.target.value;
+    state.currentPage = 1;
+    loadLogs();
   });
   
   $('#filterDateFrom').addEventListener('change', e => {
-    state.filters.dateFrom = e.target.value; loadLogs();
+    state.filters.dateFrom = e.target.value;
+    state.currentPage = 1;
+    loadLogs();
   });
   
   $('#filterPinned').addEventListener('change', e => {
     state.filters.pinned = e.target.checked;
+    state.currentPage = 1;
     console.log('Pinned filter changed:', state.filters.pinned);
     loadLogs();
   });
   
   $('#filterHasFile').addEventListener('change', e => {
     state.filters.hasFile = e.target.checked;
+    state.currentPage = 1;
     console.log('HasFile filter changed:', state.filters.hasFile);
     loadLogs();
   });
   
   $('#pageSize').addEventListener('change', e => {
     state.pageSize = parseInt(e.target.value) || 20;
+    state.currentPage = 1;
     loadLogs();
+  });
+
+  $('#btnPrevPage').addEventListener('click', () => {
+    if (state.currentPage > 1) {
+      goToPage(state.currentPage - 1);
+    }
+  });
+
+  $('#btnNextPage').addEventListener('click', () => {
+    const totalPages = Math.max(1, Math.ceil((state.totalLogs || 0) / state.pageSize));
+    if (state.currentPage < totalPages) {
+      goToPage(state.currentPage + 1);
+    }
   });
   
   $('#btnClearFilters').addEventListener('click', () => {
     state.filters = { q: '', level: '', category_id: '', dateFrom: '', pinned: false, hasFile: false };
+    state.currentPage = 1;
     $('#searchInput').value = '';
     $('#filterLevel').value = '';
     $('#filterCategory').value = '';
@@ -1627,6 +1792,7 @@ tr.new-row{animation:flash .8s ease}
         div.innerHTML += '<div style="margin-top:10px; font-size:12px; color:#888; max-height:100px; overflow:auto">' +
           result.errors.map(e => '<div>• ' + escapeHtml(e) + '</div>').join('') + '</div>';
       }
+      state.currentPage = 1;
       loadLogs();
       loadStats();
       toast('Import complete', 'ok');
@@ -1761,7 +1927,7 @@ tr.new-row{animation:flash .8s ease}
   // Track IDs of logs created by this browser session to avoid self-notification
   const locallyCreatedLogIDs = new Set();
 
-  function buildCurrentLogQuery(limit) {
+  function buildCurrentLogQuery(limit, offset) {
     const qs = new URLSearchParams();
     if (state.filters.q) qs.set('q', state.filters.q);
     if (state.filters.level) qs.set('level', state.filters.level);
@@ -1777,24 +1943,19 @@ tr.new-row{animation:flash .8s ease}
       }
     }
     
-    qs.set('limit', String(limit || state.pageSize || 20));
-    
-    console.log('Building query:', {
-      q: state.filters.q,
-      level: state.filters.level,
-      category_id: state.filters.category_id,
-      pinned: state.filters.pinned,
-      hasFile: state.filters.hasFile,
-      dateFrom: state.filters.dateFrom,
-      limit: limit || state.pageSize || 20,
-      queryString: qs.toString()
-    });
+    const pageLimit = limit !== undefined ? limit : (state.pageSize || 20);
+    qs.set('limit', String(pageLimit));
+
+    const pageOffset = offset !== undefined ? offset : ((state.currentPage - 1) * pageLimit);
+    if (pageOffset > 0) {
+      qs.set('offset', String(pageOffset));
+    }
     
     return qs.toString();
   }
 
   function buildLogsSignature(logs, total) {
-    return String(total || 0) + '|' + (logs || []).map(l => [
+    return String(total || 0) + '|' + String(state.currentPage || 1) + '|' + (logs || []).map(l => [
       l.id,
       l.pinned ? 1 : 0,
       l.level || '',
@@ -1839,8 +2000,18 @@ tr.new-row{animation:flash .8s ease}
 
     const previousIDs = new Set(state.logs.map(l => l.id));
     state.logs = nextLogs;
+    state.totalLogs = total || 0;
     currentLogSignature = nextSignature;
+
+    const totalPages = Math.max(1, Math.ceil(state.totalLogs / state.pageSize));
+    if (state.currentPage > totalPages && state.totalLogs > 0) {
+      state.currentPage = totalPages;
+      loadLogs();
+      return true;
+    }
+
     renderLogs();
+    updatePagination();
 
     for (const l of nextLogs) {
       if (!previousIDs.has(l.id)) {
