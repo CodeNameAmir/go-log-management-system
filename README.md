@@ -1,107 +1,73 @@
-# Log Management System
+# Logbook — Structured Log Management System
 
-A self-hosted web application for managing, searching, and visualizing log entries with support for **Local SQLite**, **Turso**, and **Supabase** databases.
-
-![Screenshot](screenshot.png)
+A self-hosted web application for managing, searching, tagging, and visualizing structured log entries with support for **Supabase PostgreSQL** (shared cloud database) and **Local SQLite**.
 
 ## Features
 
-- **Multi-backend support**: Local SQLite, Turso (remote SQLite), or Supabase (PostgreSQL + Auth)
-- **Real-time updates**: SSE (Server-Sent Events) for live log streaming
-- **Advanced filtering**: Search by message, level, category
-- **Analytics dashboard**: Charts for log levels, categories, and daily trends
-- **File attachments**: Upload/download files with any log entry
-- **Import/Export**: CSV and JSON format support
-- **Desktop integration**: System tray icon with quick access
-- **Browser notifications**: Alerts for ERROR and CRITICAL logs
+- **Dual Database Support**: Connect to a shared **Supabase PostgreSQL** database (via `.env` `DATABASE_URL`) and/or use **Local SQLite** (`logs.db`).
+- **Tag & Category Organization**: Organize logs with color-coded categories and `#tags` (with inline tag creation and filtering).
+- **Modern Logbook UI**: Dark/Light theme, English & Persian (RTL) support, collapsible sidebar, desktop table + mobile cards, and Log Details modal.
+- **Persistent Sessions & Security**: Per-user isolated data, `v2:` (SHA-256 + bcrypt) & standard bcrypt password verification, persistent database sessions, and rate limiting (`lb_rate_limits`).
+- **Access Control**: Public registration is enabled for **Local SQLite** and disabled for **Supabase PostgreSQL** (accounts are created by an administrator or via `--add-user`).
+- **API Tokens & Webhooks**: Generate `lbk_...` API tokens in Workspace Settings and ingest logs via `POST /api/ingest`.
+- **Analytics Dashboard**: 30-day activity bar chart, logs by category, and tag distribution.
+- **File Attachments & Import/Export**: Attach files to logs and import/export via JSON or CSV.
+- **Real-time Updates**: Live updates via Server-Sent Events (SSE) and optional system tray icon.
 
 ## Quick Start
 
-### Option 1: Double-click (Windows)
-
-Just run `log-server.exe`. It will start with Local SQLite database by default.
-
-> **For Supabase**: Create a `config.json` file next to the exe (see example below) or pass CLI flags.
-
-### Option 2: Command-line
-
+### 1. Local SQLite (Default)
 ```bash
-# Local SQLite (default)
-log-server.exe
-
-# With Supabase
-log-server.exe -supabase-url "https://your-project.supabase.co" -supabase-key "your-anon-key"
-
-# With Turso
-log-server.exe -turso
+go build -o log-server .
+./log-server
 ```
+Open `http://localhost:8080`, select **Local SQLite**, and create a local account via **Sign Up** (or via CLI `--add-user username:password`).
 
-### Option 3: Config file
-
-Create `config.json` in the same directory as the executable:
-
-```json
-{
-    "supabase_url": "https://your-project.supabase.co",
-    "supabase_key": "eyJhbGciOiJIUzI1NiIs..."
-}
+### 2. Shared Supabase PostgreSQL (`.env`)
+Copy `.env.example` to `.env` and set your Supabase **Session Pooler** connection string (IPv4 compatible):
+```env
+DATABASE_URL=postgresql://postgres.<project-ref>:<password>@aws-0-<region>.pooler.supabase.com:5432/postgres
 ```
+> `.env` is ignored by `.gitignore` so your database credentials stay private on the server.
 
-Then just double-click `log-server.exe`. The Supabase credentials are auto-loaded.
-
-## Database Setup
-
-### Local SQLite
-
-Works out of the box — no setup required.
-
-### Turso
-
-Use the `-turso` flag or select "Turso" in the login page. Default credentials are pre-configured.
-
-### Supabase
-
-1. Create a project at [supabase.com](https://supabase.com)
-2. Run the SQL schema from `supabase-schema.sql` in the SQL Editor
-3. Enable **Email Auth** in Authentication → Providers → Email (disable "Confirm email")
-4. Start the server with your Supabase URL and anon key
-5. Open the web UI, select "Supabase", sign up, and log in
-
-> ⚠️ **Important**: If the login page shows your Supabase URL/Key pre-filled, it means the server loaded them from `config.json`. You can override them in the form — your custom settings will be saved in the browser's localStorage.
-
-## Usage
-
-1. Open `http://localhost:8080` in your browser
-2. Create an account (or use default credentials)
-3. Start adding log entries
-4. Use the dashboard to search, filter, and analyze logs
-
-### Login page credentials are saved
-
-- **Turso** and **Supabase** credentials you enter in the login form are saved to your browser's `localStorage`
-- Next time you visit the page, they'll be auto-filled
-- If you clear your browser data, the server's defaults (from `config.json`) will be used
+Then run:
+```bash
+./log-server
+```
+Open `http://localhost:8080`, select **Supabase Postgres**, and sign in with your existing account.
 
 ## CLI Flags
 
 | Flag | Default | Description |
 |------|---------|-------------|
 | `-addr` | `:8080` | HTTP listen address |
-| `-supabase-url` | `""` | Supabase project URL |
-| `-supabase-key` | `""` | Supabase anon key |
-| `-turso` | `false` | Use Turso remote database |
-| `-db` | `logs.db` | Database file path |
-| `-db-token` | `""` | Turso auth token |
+| `-db-url` | `$DATABASE_URL` | PostgreSQL connection URL (overrides `.env` / `config.json`) |
+| `-db` | `logs.db` | Local SQLite file path (or `libsql://` Turso URL) |
+| `-db-token` | `""` | Turso authentication token |
+| `-turso` | `false` | Use Turso URL/token from `config.json` |
+| `-add-user` | `""` | Create a user (`username:password`) and exit |
 | `-uploads` | `uploads` | Upload directory |
 | `-max-upload` | `1073741824` | Max upload size (bytes) |
 | `-debug` | `false` | Enable debug logging |
+| `-no-color` | `false` | Disable colored terminal output |
 
-## Development
+## Webhook Ingestion
 
-Build from source:
+Generate an API token in **Settings & Webhooks**, then send logs programmatically:
 
 ```bash
-go build -o log-server.exe
+curl -X POST "http://localhost:8080/api/ingest" \
+  -H "Authorization: Bearer lbk_YOUR_API_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"message":"Deploy completed","category":"Deployment","tags":["prod","nginx"]}'
+```
+
+## Development & Tests
+
+```bash
+go test -v ./...
+go vet ./...
+go build -o log-server .
 ```
 
 ## License

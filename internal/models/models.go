@@ -2,103 +2,111 @@ package models
 
 import "time"
 
-// Valid log levels (ordered by severity).
-const (
-	LevelDebug    = "DEBUG"
-	LevelInfo     = "INFO"
-	LevelWarning  = "WARNING"
-	LevelError    = "ERROR"
-	LevelCritical = "CRITICAL"
-)
-
-var ValidLevels = []string{
-	LevelDebug, LevelInfo, LevelWarning, LevelError, LevelCritical,
+// User represents a registered user.
+type User struct {
+	ID                 string    `json:"id"`
+	Username           string    `json:"username"`
+	PasswordHash       string    `json:"-"`
+	MustChangePassword bool      `json:"must_change_password"`
+	CreatedAt          time.Time `json:"created_at"`
 }
 
-// IsValidLevel returns true if s is a known level.
-func IsValidLevel(s string) bool {
-	for _, v := range ValidLevels {
-		if v == s {
-			return true
-		}
-	}
-	return false
-}
-
-// Category represents a log category.
+// Category represents a log category scoped to a user.
 type Category struct {
-	ID        int64     `json:"id"`
+	ID        string    `json:"id"`
+	UserID    string    `json:"user_id,omitempty"`
 	Name      string    `json:"name"`
 	Color     string    `json:"color"`
+	LogCount  int64     `json:"log_count"`
 	CreatedAt time.Time `json:"created_at"`
 }
 
-// User represents a registered user.
-type User struct {
-	ID           int64     `json:"id"`
-	Username     string    `json:"username"`
-	PasswordHash string    `json:"-"`
-	CreatedAt    time.Time `json:"created_at"`
+// Tag represents a user-scoped tag that can be attached to logs.
+type Tag struct {
+	ID        string    `json:"id"`
+	UserID    string    `json:"user_id,omitempty"`
+	Name      string    `json:"name"`
+	Color     string    `json:"color"`
+	LogCount  int64     `json:"log_count"`
+	CreatedAt time.Time `json:"created_at"`
 }
 
 // Log represents a single log entry.
 type Log struct {
-	ID             int64     `json:"id"`
+	ID             string    `json:"id"`
 	UserID         string    `json:"user_id,omitempty"`
 	Message        string    `json:"message"`
-	Level          string    `json:"level"`
-	CategoryID     int64     `json:"category_id"`
+	CategoryID     *string   `json:"category_id"`
 	CategoryName   string    `json:"category_name,omitempty"`
 	CategoryColor  string    `json:"category_color,omitempty"`
+	Tags           []Tag     `json:"tags"`
 	Pinned         bool      `json:"pinned"`
-	CreatedAt      time.Time `json:"created_at"`
-	UpdatedAt      time.Time `json:"updated_at"`
 	AttachmentName *string   `json:"attachment_name,omitempty"`
 	AttachmentPath *string   `json:"attachment_path,omitempty"`
 	AttachmentSize *int64    `json:"attachment_size,omitempty"`
+	CreatedAt      time.Time `json:"created_at"`
+	UpdatedAt      time.Time `json:"updated_at"`
 }
 
-// Attachment represents an uploaded file associated with a log.
-type Attachment struct {
-	ID    int64  `json:"id"`
-	LogID int64  `json:"log_id"`
-	Name  string `json:"name"`
-	Path  string `json:"path"`
-	Size  int64  `json:"size"`
+// APIToken represents an API/webhook token for programmatic log ingestion.
+type APIToken struct {
+	ID          string     `json:"id"`
+	UserID      string     `json:"user_id,omitempty"`
+	Name        string     `json:"name"`
+	TokenPrefix string     `json:"token_prefix"`
+	TokenHash   string     `json:"-"`
+	LastUsedAt  *time.Time `json:"last_used_at,omitempty"`
+	CreatedAt   time.Time  `json:"created_at"`
 }
 
-// Filter describes search + filter parameters for listing logs.
+// Session represents a persistent authenticated user session.
+type Session struct {
+	ID        string    `json:"id"`
+	UserID    string    `json:"user_id"`
+	TokenHash string    `json:"-"`
+	ExpiresAt time.Time `json:"expires_at"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+// Filter describes search and filter parameters for listing logs.
 type Filter struct {
 	UserID     string
 	Search     string
-	Level      string
-	CategoryID int64 // 0 = any
-	Pinned     *bool // nil = any, true = only pinned, false = only unpinned
-	HasFile    bool  // true = only logs with attachments
+	CategoryID string     // empty = any, "uncategorized" = NULL, or UUID
+	TagID      string     // empty = any, or UUID
+	Pinned     *bool      // nil = any, true = only pinned, false = only unpinned
+	HasFile    bool       // true = only logs with attachments
+	Date       string     // YYYY-MM-DD in UTC
 	Since      *time.Time // nil = any, otherwise filter by created_at >= since
 	Limit      int
 	Offset     int
 }
 
-// Stats contains aggregate counters for the dashboard.
+// Stats contains aggregate counters for the dashboard and statistics view.
 type Stats struct {
 	TotalLogs       int64           `json:"total_logs"`
+	PinnedLogs      int64           `json:"pinned_logs"`
 	TotalCategories int64           `json:"total_categories"`
-	Debug           int64           `json:"debug"`
-	Info            int64           `json:"info"`
-	Warning         int64           `json:"warning"`
-	Error           int64           `json:"error"`
-	Critical        int64           `json:"critical"`
+	ActiveTags      int64           `json:"active_tags"`
 	ByCategory      []CategoryCount `json:"by_category"`
+	ByTag           []TagCount      `json:"by_tag"`
 	ByDay           []DayCount      `json:"by_day"`
 }
 
 // CategoryCount is a (category, count) pair for charts.
 type CategoryCount struct {
-	CategoryID    int64  `json:"category_id"`
+	CategoryID    string `json:"category_id"`
 	CategoryName  string `json:"category_name"`
 	CategoryColor string `json:"category_color"`
 	Count         int64  `json:"count"`
+}
+
+// TagCount is a (tag, count) pair for charts.
+type TagCount struct {
+	TagID    string `json:"tag_id"`
+	TagName  string `json:"tag_name"`
+	TagColor string `json:"tag_color"`
+	Count    int64  `json:"count"`
 }
 
 // DayCount is a (day, count) pair for charts.
