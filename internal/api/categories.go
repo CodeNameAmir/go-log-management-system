@@ -19,7 +19,8 @@ type categoryReq struct {
 }
 
 func (s *Server) handleListCategories(w http.ResponseWriter, r *http.Request) {
-	cats, err := s.getDB(r).ListCategories(r.Context())
+	userID := getUserID(r)
+	cats, err := s.dbFor(r).ListCategories(r.Context(), userID)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "list failed")
 		return
@@ -31,6 +32,7 @@ func (s *Server) handleListCategories(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleCreateCategory(w http.ResponseWriter, r *http.Request) {
+	userID := getUserID(r)
 	var req categoryReq
 	if err := readJSON(w, r, &req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid json")
@@ -45,7 +47,7 @@ func (s *Server) handleCreateCategory(w http.ResponseWriter, r *http.Request) {
 	if !colorHexRe.MatchString(req.Color) {
 		req.Color = "#3b82f6"
 	}
-	id, err := s.getDB(r).CreateCategory(r.Context(), req.Name, req.Color)
+	cat, err := s.dbFor(r).CreateCategory(r.Context(), userID, req.Name, req.Color)
 	if err != nil {
 		if errors.Is(err, database.ErrDuplicate) {
 			writeError(w, http.StatusConflict, "category already exists")
@@ -55,12 +57,12 @@ func (s *Server) handleCreateCategory(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "create failed")
 		return
 	}
-	cat, _ := s.getDB(r).GetCategory(r.Context(), id)
 	s.broker.Publish("category.created", cat)
 	writeJSON(w, http.StatusCreated, cat)
 }
 
 func (s *Server) handleUpdateCategory(w http.ResponseWriter, r *http.Request) {
+	userID := getUserID(r)
 	id, err := paramID(r, "id")
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
@@ -80,7 +82,8 @@ func (s *Server) handleUpdateCategory(w http.ResponseWriter, r *http.Request) {
 	if !colorHexRe.MatchString(req.Color) {
 		req.Color = "#3b82f6"
 	}
-	if err := s.getDB(r).UpdateCategory(r.Context(), id, req.Name, req.Color); err != nil {
+	cat, err := s.dbFor(r).UpdateCategory(r.Context(), userID, id, req.Name, req.Color)
+	if err != nil {
 		if errors.Is(err, database.ErrNotFound) {
 			writeError(w, http.StatusNotFound, "not found")
 			return
@@ -93,24 +96,20 @@ func (s *Server) handleUpdateCategory(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "update failed")
 		return
 	}
-	cat, _ := s.getDB(r).GetCategory(r.Context(), id)
 	s.broker.Publish("category.updated", cat)
 	writeJSON(w, http.StatusOK, cat)
 }
 
 func (s *Server) handleDeleteCategory(w http.ResponseWriter, r *http.Request) {
+	userID := getUserID(r)
 	id, err := paramID(r, "id")
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	if err := s.getDB(r).DeleteCategory(r.Context(), id); err != nil {
+	if err := s.dbFor(r).DeleteCategory(r.Context(), userID, id); err != nil {
 		if errors.Is(err, database.ErrNotFound) {
 			writeError(w, http.StatusNotFound, "not found")
-			return
-		}
-		if errors.Is(err, database.ErrInUse) {
-			writeError(w, http.StatusConflict, "category has logs; reassign or delete logs first")
 			return
 		}
 		slog.Error("delete category", "err", err)

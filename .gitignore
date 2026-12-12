@@ -38,6 +38,11 @@ Thumbs.db
 *.swp
 *.swo
 
+# Environment files
+.env
+.env.*
+!.env.example
+
 # Temporary files
 *.tmp
 *.temp

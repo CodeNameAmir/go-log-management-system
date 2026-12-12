@@ -1,429 +1,502 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" dir="ltr" data-theme="dark">
 <head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Login - Log Server</title>
-  <script>
-    (function () {
-      try {
-        var allowed = ['dark', 'light', 'midnight', 'forest', 'royal', 'warm'];
-        var t = localStorage.getItem('theme');
-        if (allowed.indexOf(t) === -1) {
-          t = (window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches) ? 'light' : 'dark';
-        }
-        document.documentElement.dataset.theme = t;
-      } catch (e) {}
-    })();
-  </script>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Logbook — Structured Log Manager</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Vazirmatn:wght@400;500;600;700&display=swap" rel="stylesheet">
   <style>
-    :root {
-      --bg: #0d0d0d; --bg-2: #141414; --bg-3: #1a1a1a; --border: #2a2a2a;
-      --text: #f0f0f0; --muted: #888888; --accent: #3b82f6;
-      --radius: 8px;
-      color-scheme: dark;
+    :root[data-theme="dark"] {
+      --bg: #0b0e14;
+      --surface: #131720;
+      --surface-2: #0e1219;
+      --border: #232936;
+      --border-focus: #3b82f6;
+      --text: #f1f5f9;
+      --text-muted: #8b949e;
+      --text-dim: #64748b;
+      --primary: #3b82f6;
+      --primary-hover: #2563eb;
+      --danger: #ef4444;
+      --danger-bg: rgba(239, 68, 68, 0.12);
+      --btn-ghost: #181d27;
+      --btn-ghost-hover: #212836;
     }
     :root[data-theme="light"] {
-      --bg: #e9e5dd; --bg-2: #f6f3ed; --bg-3: #ddd8cd; --border: #c7c1b4;
-      --text: #2c2a26; --muted: #6f6a60; --accent: #b07a2e;
-      color-scheme: light;
+      --bg: #f8fafc;
+      --surface: #ffffff;
+      --surface-2: #f1f5f9;
+      --border: #e2e8f0;
+      --border-focus: #3b82f6;
+      --text: #0f172a;
+      --text-muted: #475569;
+      --text-dim: #64748b;
+      --primary: #3b82f6;
+      --primary-hover: #2563eb;
+      --danger: #dc2626;
+      --danger-bg: rgba(220, 38, 38, 0.08);
+      --btn-ghost: #ffffff;
+      --btn-ghost-hover: #f1f5f9;
     }
-    :root[data-theme="light"] .db-option.active { background: #efe4cd; }
-    :root[data-theme="light"] .auth-card { box-shadow: 0 10px 25px rgba(0,0,0,.12); }
-    :root[data-theme="midnight"] { --accent: #3b82f6; }
-    :root[data-theme="forest"] { --accent: #22c55e; }
-    :root[data-theme="royal"] { --accent: #a855f7; }
-    :root[data-theme="warm"] { --accent: #f59e0b; }
-    body {
-      margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
-      background: var(--bg); color: var(--text);
-      display: flex; align-items: center; justify-content: center; height: 100vh;
-    }
-    .auth-card {
-      background: var(--bg-2); border: 1px solid var(--border);
-      padding: 32px; border-radius: var(--radius); width: 100%; max-width: 400px;
-      box-shadow: 0 10px 25px rgba(0,0,0,0.5);
-    }
-    .auth-header { text-align: center; margin-bottom: 24px; }
-    .auth-header h1 { margin: 0; font-size: 24px; font-weight: 700; }
-    .auth-header p { color: var(--muted); margin: 8px 0 0; font-size: 14px; }
-    
-    .form-group { margin-bottom: 16px; }
-    .form-group label { display: block; margin-bottom: 6px; font-size: 13px; color: var(--muted); }
-    .form-group input {
-      width: 100%; padding: 10px 12px; background: var(--bg-3); border: 1px solid var(--border);
-      border-radius: 6px; color: var(--text); outline: none; box-sizing: border-box;
-    }
-    .form-group input:focus { border-color: var(--accent); }
-    
-    .btn {
-      width: 100%; padding: 12px; background: var(--accent); color: white;
-      border: none; border-radius: 6px; font-weight: 600; cursor: pointer;
-      transition: opacity 0.2s; font-size: 15px;
-    }
-    .btn:hover { opacity: 0.9; }
-    
-    .auth-footer {
-      margin-top: 20px; text-align: center; font-size: 14px; color: var(--muted);
-    }
-    .auth-footer a { color: var(--accent); text-decoration: none; cursor: pointer; }
-    .auth-footer a:hover { text-decoration: underline; }
-    
-    .toast {
-      position: fixed; bottom: 20px; right: 20px; padding: 12px 20px;
-      border-radius: 6px; color: white; font-size: 14px; display: none;
-      animation: slideIn 0.3s ease-out; z-index: 100;
-    }
-    @keyframes slideIn { from { transform: translateX(100%); } to { transform: translateX(0); } }
-    .toast.error { background: #ef4444; }
-    .toast.success { background: #22c55e; }
 
-    .db-toggle {
-      display: flex; gap: 8px; margin-bottom: 16px;
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      min-height: 100vh;
+      background: var(--bg);
+      color: var(--text);
+      font-family: 'Plus Jakarta Sans', 'Vazirmatn', system-ui, -apple-system, sans-serif;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      padding: 20px 28px;
+      -webkit-font-smoothing: antialiased;
     }
-    .db-option {
-      flex: 1; padding: 10px; border-radius: 6px; border: 1px solid var(--border);
-      background: var(--bg-3); color: var(--muted); text-align: center;
-      cursor: pointer; transition: all 0.2s; font-size: 14px;
+    html[dir="rtl"] body {
+      font-family: 'Vazirmatn', 'Plus Jakarta Sans', system-ui, sans-serif;
     }
-    .db-option.active {
-      border-color: var(--accent); color: var(--text); background: #1d2d44;
+
+    .topbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
     }
-    .db-tag {
-      display: inline-block; margin-top: 4px; font-size: 11px; padding: 2px 6px;
-      border-radius: 3px; background: #22c55e22; color: #22c55e;
+    .brand {
+      font-weight: 700;
+      font-size: 1.05rem;
+      letter-spacing: -0.01em;
     }
-    .db-icon {
-      display: block; font-size: 18px; margin-bottom: 4px;
+    .topbar-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
     }
-    .turso-config, .supabase-config {
-      display: none; margin-bottom: 16px; padding: 12px; background: var(--bg-3);
-      border-radius: 6px; border: 1px solid var(--border);
+    .pill-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      background: var(--btn-ghost);
+      border: 1px solid var(--border);
+      color: var(--text-muted);
+      padding: 6px 12px;
+      border-radius: 8px;
+      font-size: 0.8125rem;
+      font-weight: 500;
+      font-family: inherit;
+      cursor: pointer;
+      transition: background 0.15s, color 0.15s, border-color 0.15s;
     }
-    .turso-config.visible, .supabase-config.visible { display: block; }
-    .turso-config label, .supabase-config label { font-size: 12px; color: var(--muted); }
-    .turso-config input, .supabase-config input {
-      width: 100%; padding: 8px 10px; background: var(--bg); border: 1px solid var(--border);
-      border-radius: 4px; color: var(--text); font-size: 13px; margin-top: 4px;
-      box-sizing: border-box;
+    .pill-btn:hover {
+      background: var(--btn-ghost-hover);
+      color: var(--text);
     }
-    .turso-config .hint, .supabase-config .hint { font-size: 11px; color: var(--muted); margin-top: 4px; }
+
+    .center-wrap {
+      flex: 1;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 24px 0;
+    }
+    .card {
+      width: 100%;
+      max-width: 420px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 28px;
+      box-shadow: 0 20px 45px rgba(0, 0, 0, 0.25);
+    }
+    .card h1 {
+      font-size: 1.25rem;
+      font-weight: 700;
+      letter-spacing: -0.015em;
+      margin-bottom: 6px;
+    }
+    .card .subtitle {
+      font-size: 0.84rem;
+      color: var(--text-muted);
+      margin-bottom: 22px;
+      line-height: 1.5;
+    }
+
+    .field { margin-bottom: 16px; }
+    .field label {
+      display: block;
+      font-size: 0.8rem;
+      font-weight: 500;
+      color: var(--text-muted);
+      margin-bottom: 6px;
+    }
+    .input-wrap {
+      position: relative;
+      display: flex;
+      align-items: center;
+    }
+    .input-wrap input {
+      width: 100%;
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      color: var(--text);
+      padding: 10px 12px;
+      border-radius: 8px;
+      font-size: 0.875rem;
+      font-family: inherit;
+      outline: none;
+      transition: border-color 0.15s, box-shadow 0.15s;
+    }
+    .input-wrap input.has-icon {
+      padding-inline-end: 38px;
+    }
+    .input-wrap input:focus {
+      border-color: var(--border-focus);
+      box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.15);
+    }
+    .eye-btn {
+      position: absolute;
+      inset-inline-end: 8px;
+      background: transparent;
+      border: none;
+      color: var(--text-dim);
+      cursor: pointer;
+      padding: 4px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .eye-btn:hover { color: var(--text); }
+
+    .error-box {
+      display: none;
+      background: var(--danger-bg);
+      border: 1px solid rgba(239, 68, 68, 0.35);
+      color: var(--danger);
+      padding: 10px 12px;
+      border-radius: 8px;
+      font-size: 0.82rem;
+      margin-bottom: 16px;
+    }
+    .error-box.show { display: block; }
+
+    .submit-btn {
+      width: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      background: var(--primary);
+      color: #fff;
+      border: none;
+      border-radius: 8px;
+      padding: 10px 16px;
+      font-size: 0.875rem;
+      font-weight: 600;
+      font-family: inherit;
+      cursor: pointer;
+      margin-top: 6px;
+      transition: background 0.15s, opacity 0.15s;
+    }
+    .submit-btn:hover { background: var(--primary-hover); }
+    .submit-btn:disabled { opacity: 0.65; cursor: not-allowed; }
+
+    .note {
+      margin-top: 16px;
+      text-align: center;
+      font-size: 0.76rem;
+      color: var(--text-dim);
+      line-height: 1.5;
+    }
+
+    .db-tabs {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      border-radius: 9px;
+      padding: 3px;
+      margin-bottom: 18px;
+    }
+    .db-tab {
+      background: transparent;
+      border: none;
+      color: var(--text-muted);
+      padding: 8px 10px;
+      border-radius: 7px;
+      font-size: 0.8rem;
+      font-weight: 600;
+      font-family: inherit;
+      cursor: pointer;
+      transition: background 0.15s, color 0.15s;
+    }
+    .db-tab.active {
+      background: var(--surface);
+      color: var(--text);
+      border: 1px solid var(--border);
+    }
+    .db-hint {
+      font-size: 0.75rem;
+      color: var(--text-dim);
+      margin-top: 5px;
+      line-height: 1.4;
+    }
+
+    .footer {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      font-size: 0.76rem;
+      color: var(--text-dim);
+      text-align: center;
+      padding-top: 12px;
+    }
   </style>
 </head>
 <body>
-
-  <div class="auth-card" id="loginBox">
-    <div class="auth-header">
-      <h1>Welcome Back</h1>
-      <p>Please enter your details to sign in</p>
+  <header class="topbar">
+    <div class="brand" data-i18n="brand">Logbook</div>
+    <div class="topbar-actions">
+      <button type="button" class="pill-btn" id="langBtn" onclick="toggleLang()">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m5 8 6 6"/><path d="m4 14 6-6 2-3"/><path d="M2 5h12"/><path d="M7 2h1"/><path d="m22 22-5-10-5 10"/><path d="M14 18h6"/></svg>
+        <span id="langLabel">فارسی</span>
+      </button>
+      <button type="button" class="pill-btn" id="themeBtn" onclick="toggleTheme()">
+        <svg id="themeIcon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>
+        <span id="themeLabel">Light</span>
+      </button>
     </div>
-    <form id="loginForm">
-      <div class="form-group">
-        <label>Database</label>
-        <div class="db-toggle">
-          <div class="db-option active" data-db="local" id="dbLocal">
-            <span class="db-icon">📁</span> Local
-          </div>
-          <div class="db-option" data-db="turso" id="dbTurso">
-            <span class="db-icon">☁️</span> Turso
-          </div>
-          <div class="db-option" data-db="supabase" id="dbSupabase">
-            <span class="db-icon">⚡</span> Supabase
+  </header>
+
+  <main class="center-wrap">
+    <div class="card">
+      <h1 data-i18n="title">Sign in to Logbook</h1>
+      <p class="subtitle" data-i18n="subtitle">Access your private Supabase-backed log workspace.</p>
+
+      <div class="db-tabs">
+        <button type="button" class="db-tab active" id="tabPg" onclick="setDbType('postgres')" data-i18n="dbPostgres">Supabase Postgres</button>
+        <button type="button" class="db-tab" id="tabLocal" onclick="setDbType('local')" data-i18n="dbLocal">Local SQLite</button>
+      </div>
+
+      <div class="error-box" id="errBox"></div>
+      <div class="error-box" id="okBox" style="background:rgba(16,185,129,0.12);border-color:rgba(16,185,129,0.35);color:#10b981"></div>
+
+      <form id="loginForm" autocomplete="on">
+        <div class="field">
+          <label for="username" data-i18n="username">Username</label>
+          <div class="input-wrap">
+            <input type="text" id="username" name="username" required autocomplete="username" autofocus>
           </div>
         </div>
-      </div>
-      <div class="turso-config" id="loginTursoConfig">
-        <label>Turso URL</label>
-        <input type="text" id="loginTursoUrl" value="libsql://test-codenameamir.aws-ap-northeast-1.turso.io" placeholder="libsql://your-db.turso.io">
-        <div class="hint">Default: libsql://test-codenameamir.aws-ap-northeast-1.turso.io</div>
-        <label style="margin-top:8px;">Auth Token</label>
-        <input type="password" id="loginTursoToken" placeholder="Your Turso auth token">
-        <div class="hint">Leave empty to use default token</div>
-      </div>
-      <div class="supabase-config" id="loginSupabaseConfig">
-        <label>Supabase Project URL</label>
-        <input type="text" id="loginSupabaseUrl" placeholder="https://yourproject.supabase.co">
-        <div class="hint">From Settings → API → Project URL</div>
-        <label style="margin-top:8px;">Anon/Public Key</label>
-        <input type="password" id="loginSupabaseKey" placeholder="eyJhbGci...">
-        <div class="hint">From Settings → API → anon public (not publishable)</div>
-      </div>
-      <div class="form-group">
-        <label>Username</label>
-        <input type="text" id="loginUser" required autocomplete="username">
-      </div>
-      <div class="form-group">
-        <label>Password</label>
-        <input type="password" id="loginPass" required autocomplete="current-password">
-      </div>
-      <button type="submit" class="btn">Sign In</button>
-    </form>
-    <div class="auth-footer">
-      Don't have an account? <a onclick="toggleAuth()">Create one</a>
-    </div>
-  </div>
 
-  <div class="auth-card" id="signupBox" style="display: none;">
-    <div class="auth-header">
-      <h1>Create Account</h1>
-      <p>Join us to start managing your logs</p>
-    </div>
-    <form id="signupForm">
-      <div class="form-group">
-        <label>Database</label>
-        <div class="db-toggle">
-          <div class="db-option active" data-db="local" id="signupDbLocal">
-            <span class="db-icon">📁</span> Local
-          </div>
-          <div class="db-option" data-db="turso" id="signupDbTurso">
-            <span class="db-icon">☁️</span> Turso
-          </div>
-          <div class="db-option" data-db="supabase" id="signupDbSupabase">
-            <span class="db-icon">⚡</span> Supabase
+        <div class="field">
+          <label for="password" data-i18n="password">Password</label>
+          <div class="input-wrap">
+            <input type="password" id="password" name="password" class="has-icon" required autocomplete="current-password">
+            <button type="button" class="eye-btn" id="eyeBtn" onclick="togglePassword()" aria-label="Toggle password">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>
+            </button>
           </div>
         </div>
-      </div>
-      <div class="turso-config" id="signupTursoConfig">
-        <label>Turso URL</label>
-        <input type="text" id="signupTursoUrl" value="libsql://test-codenameamir.aws-ap-northeast-1.turso.io" placeholder="libsql://your-db.turso.io">
-        <div class="hint">Default: libsql://test-codenameamir.aws-ap-northeast-1.turso.io</div>
-        <label style="margin-top:8px;">Auth Token</label>
-        <input type="password" id="signupTursoToken" placeholder="Your Turso auth token">
-        <div class="hint">Leave empty to use default token</div>
-      </div>
-      <div class="supabase-config" id="signupSupabaseConfig">
-        <label>Supabase Project URL</label>
-        <input type="text" id="signupSupabaseUrl" placeholder="https://yourproject.supabase.co">
-        <div class="hint">From Settings → API → Project URL</div>
-        <label style="margin-top:8px;">Anon/Public Key</label>
-        <input type="password" id="signupSupabaseKey" placeholder="eyJhbGci...">
-        <div class="hint">From Settings → API → anon public (not publishable)</div>
-      </div>
-      <div class="form-group">
-        <label>Username</label>
-        <input type="text" id="signupUser" required autocomplete="username">
-      </div>
-      <div class="form-group">
-        <label>Password</label>
-        <input type="password" id="signupPass" required autocomplete="new-password">
-      </div>
-      <button type="submit" class="btn">Sign Up</button>
-    </form>
-    <div class="auth-footer">
-      Already have an account? <a onclick="toggleAuth()">Sign in</a>
-    </div>
-  </div>
 
-  <div id="toast" class="toast"></div>
+        <button type="submit" class="submit-btn" id="submitBtn">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="11" x="3" y="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+          <span id="submitLabel" data-i18n="signin">Sign In</span>
+        </button>
+      </form>
+
+      <div id="localAuthSwitch" style="display:none;margin-top:14px;text-align:center;font-size:0.82rem;color:var(--text-muted)">
+        <span id="switchPrompt">Need a local account?</span>
+        <button type="button" id="switchModeBtn" onclick="toggleAuthMode()" style="background:none;border:none;color:var(--primary);font-weight:600;cursor:pointer;font-family:inherit;margin-inline-start:4px">Sign Up</button>
+      </div>
+      <p class="note" id="cloudNote" data-i18n="note">Public registration is disabled for cloud database.</p>
+    </div>
+  </main>
+
+  <footer class="footer">
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></svg>
+    <span data-i18n="footer">Per-user isolated Postgres storage with encrypted credentials and persistent sessions</span>
+  </footer>
 
   <script>
-    function toggleAuth() {
-      const loginBox = document.getElementById('loginBox');
-      const signupBox = document.getElementById('signupBox');
-      if (loginBox.style.display === 'none') {
-        loginBox.style.display = 'block';
-        signupBox.style.display = 'none';
+    const i18n = {
+      en: {
+        brand: 'Logbook',
+        title: 'Sign in to Logbook',
+        subtitle: 'Access your private Supabase-backed log workspace.',
+        username: 'Username',
+        password: 'Password',
+        signin: 'Sign In',
+        signingIn: 'Signing in…',
+        signup: 'Create Local Account',
+        signingUp: 'Creating account…',
+        note: 'Public registration is disabled for cloud database.',
+        pgNotConfigured: 'Supabase Postgres is not configured in .env on the server.',
+        needAccount: 'Need a local account?',
+        haveAccount: 'Already have a local account?',
+        signupLink: 'Sign Up',
+        signinLink: 'Sign In',
+        footer: 'Per-user isolated Postgres storage with encrypted credentials and persistent sessions',
+        langToggle: 'فارسی',
+        light: 'Light',
+        dark: 'Dark',
+        dbPostgres: 'Supabase Postgres',
+        dbLocal: 'Local SQLite'
+      },
+      fa: {
+        brand: 'دفترچه لاگ',
+        title: 'ورود به دفترچه لاگ',
+        subtitle: 'به فضای کاری خصوصی خود با ذخیره‌سازی اشتراکی وارد شوید.',
+        username: 'نام کاربری',
+        password: 'رمز عبور',
+        signin: 'ورود',
+        signingIn: 'در حال ورود…',
+        signup: 'ساخت حساب لوکال',
+        signingUp: 'در حال ساخت حساب…',
+        note: 'ثبت‌نام عمومی برای دیتابیس ابری غیرفعال است.',
+        pgNotConfigured: 'آدرس دیتابیس Supabase در فایل .env سرور تنظیم نشده است.',
+        needAccount: 'حساب لوکال ندارید؟',
+        haveAccount: 'قبلاً حساب ساخته‌اید؟',
+        signupLink: 'ثبت‌نام',
+        signinLink: 'ورود',
+        footer: 'ذخیره‌سازی ایزوله برای هر کاربر با رمزنگاری و نشست‌های ماندگار',
+        langToggle: 'English',
+        light: 'روشن',
+        dark: 'تیره',
+        dbPostgres: 'دیتابیس Supabase',
+        dbLocal: 'دیتابیس لوکال (SQLite)'
+      }
+    };
+
+    let lang = localStorage.getItem('lb_lang') || 'en';
+    let theme = localStorage.getItem('lb_theme') || 'dark';
+    let dbType = localStorage.getItem('lb_db_type') || 'postgres';
+    let authMode = 'signin'; // signin | signup
+    let pgConnected = false;
+
+    function updateAuthUI() {
+      const t = i18n[lang] || i18n.en;
+      const isLocal = dbType === 'local';
+      if (!isLocal) authMode = 'signin';
+
+      document.getElementById('localAuthSwitch').style.display = isLocal ? 'block' : 'none';
+      const noteEl = document.getElementById('cloudNote');
+      if (isLocal) {
+        noteEl.style.display = 'none';
       } else {
-        loginBox.style.display = 'none';
-        signupBox.style.display = 'block';
+        noteEl.style.display = 'block';
+        noteEl.textContent = pgConnected ? t.note : t.pgNotConfigured;
       }
+
+      document.getElementById('submitLabel').textContent = authMode === 'signup' ? t.signup : t.signin;
+      document.getElementById('switchPrompt').textContent = authMode === 'signup' ? t.haveAccount : t.needAccount;
+      document.getElementById('switchModeBtn').textContent = authMode === 'signup' ? t.signinLink : t.signupLink;
     }
 
-    // Default Turso values
-    const DEFAULT_TURSO_URL = 'libsql://test-codenameamir.aws-ap-northeast-1.turso.io';
-    const DEFAULT_TURSO_TOKEN = '';
+    function toggleAuthMode() {
+      if (dbType !== 'local') return;
+      authMode = authMode === 'signin' ? 'signup' : 'signin';
+      document.getElementById('errBox').classList.remove('show');
+      document.getElementById('okBox').classList.remove('show');
+      updateAuthUI();
+    }
 
-    // Load saved Turso settings from localStorage (or use defaults)
-    function loadTursoSettings() {
-      let saved;
+    function setDbType(type) {
+      dbType = type;
+      localStorage.setItem('lb_db_type', type);
+      document.getElementById('tabPg').classList.toggle('active', type === 'postgres');
+      document.getElementById('tabLocal').classList.toggle('active', type === 'local');
+      document.getElementById('errBox').classList.remove('show');
+      document.getElementById('okBox').classList.remove('show');
+      updateAuthUI();
+    }
+
+    async function loadConfig() {
       try {
-        saved = JSON.parse(localStorage.getItem('turso_settings') || '{}');
-      } catch (e) {
-        saved = {};
-      }
-      const url = saved.url || DEFAULT_TURSO_URL;
-      const token = saved.token || DEFAULT_TURSO_TOKEN;
-      document.getElementById('loginTursoUrl').value = url;
-      document.getElementById('loginTursoToken').value = token;
-      document.getElementById('signupTursoUrl').value = url;
-      document.getElementById('signupTursoToken').value = token;
+        const res = await fetch('/api/config');
+        const cfg = await res.json();
+        pgConnected = !!cfg.postgres_connected;
+      } catch {}
+      setDbType(dbType);
     }
 
-    // Save Turso settings to localStorage
-    function saveTursoSettings(url, token) {
-      localStorage.setItem('turso_settings', JSON.stringify({
-        url: url || DEFAULT_TURSO_URL,
-        token: token || ''
-      }));
-    }
-
-    // Load saved Supabase settings from localStorage (or use defaults from server config)
-    async function loadSupabaseSettings() {
-      // First check localStorage
-      let saved;
-      try {
-        saved = JSON.parse(localStorage.getItem('supabase_settings') || '{}');
-      } catch (e) {
-        saved = {};
-      }
-
-      // If not in localStorage, fetch from server config
-      if (!saved.url || !saved.key) {
-        try {
-          const res = await fetch('/api/config');
-          const cfg = await res.json();
-          if (cfg.configured) {
-            saved.url = saved.url || cfg.supabase_url;
-            saved.key = saved.key || cfg.supabase_key;
-            // Save server defaults to localStorage
-            localStorage.setItem('supabase_settings', JSON.stringify(saved));
-          }
-        } catch (e) {
-          // Ignore - user will need to type manually
-        }
-      }
-
-      const url = saved.url || '';
-      const key = saved.key || '';
-      document.getElementById('loginSupabaseUrl').value = url;
-      document.getElementById('loginSupabaseKey').value = key;
-      document.getElementById('signupSupabaseUrl').value = url;
-      document.getElementById('signupSupabaseKey').value = key;
-    }
-
-    // Save Supabase settings to localStorage
-    function saveSupabaseSettings(url, key) {
-      localStorage.setItem('supabase_settings', JSON.stringify({
-        url: url || '',
-        key: key || ''
-      }));
-    }
-
-    loadTursoSettings();
-    loadSupabaseSettings();
-
-    // DB toggle logic
-    document.querySelectorAll('.db-toggle').forEach(toggle => {
-      const form = toggle.closest('form');
-      const tursoConfigId = form.id === 'loginForm' ? 'loginTursoConfig' : 'signupTursoConfig';
-      const supabaseConfigId = form.id === 'loginForm' ? 'loginSupabaseConfig' : 'signupSupabaseConfig';
-      const tursoConfigEl = document.getElementById(tursoConfigId);
-      const supabaseConfigEl = document.getElementById(supabaseConfigId);
-      const options = toggle.querySelectorAll('.db-option');
-      options.forEach(opt => {
-        opt.onclick = () => {
-          options.forEach(o => o.classList.remove('active'));
-          opt.classList.add('active');
-          const dbType = opt.dataset.db;
-          if (tursoConfigEl) {
-            tursoConfigEl.classList.toggle('visible', dbType === 'turso');
-          }
-          if (supabaseConfigEl) {
-            supabaseConfigEl.classList.toggle('visible', dbType === 'supabase');
-          }
-        };
+    function applyPrefs() {
+      document.documentElement.setAttribute('data-theme', theme);
+      document.documentElement.setAttribute('lang', lang);
+      document.documentElement.setAttribute('dir', lang === 'fa' ? 'rtl' : 'ltr');
+      const t = i18n[lang] || i18n.en;
+      document.querySelectorAll('[data-i18n]').forEach(el => {
+        const k = el.getAttribute('data-i18n');
+        if (t[k]) el.textContent = t[k];
       });
-    });
-
-    function getDBType(formId) {
-      const form = document.getElementById(formId);
-      const active = form.querySelector('.db-toggle .db-option.active');
-      return active ? active.dataset.db : 'local';
+      document.getElementById('langLabel').textContent = t.langToggle;
+      document.getElementById('themeLabel').textContent = theme === 'dark' ? t.light : t.dark;
     }
 
-    function getTursoUrl(formId) {
-      return document.getElementById(formId === 'loginForm' ? 'loginTursoUrl' : 'signupTursoUrl').value;
+    function toggleLang() {
+      lang = lang === 'en' ? 'fa' : 'en';
+      localStorage.setItem('lb_lang', lang);
+      applyPrefs();
     }
 
-    function getTursoToken(formId) {
-      return document.getElementById(formId === 'loginForm' ? 'loginTursoToken' : 'signupTursoToken').value;
+    function toggleTheme() {
+      theme = theme === 'dark' ? 'light' : 'dark';
+      localStorage.setItem('lb_theme', theme);
+      applyPrefs();
     }
 
-    function getSupabaseUrl(formId) {
-      return document.getElementById(formId === 'loginForm' ? 'loginSupabaseUrl' : 'signupSupabaseUrl').value;
+    function togglePassword() {
+      const inp = document.getElementById('password');
+      inp.type = inp.type === 'password' ? 'text' : 'password';
     }
 
-    function getSupabaseKey(formId) {
-      return document.getElementById(formId === 'loginForm' ? 'loginSupabaseKey' : 'signupSupabaseKey').value;
-    }
+    applyPrefs();
+    loadConfig();
 
-    function showToast(msg, type = 'error') {
-      const t = document.getElementById('toast');
-      t.textContent = msg;
-      t.className = 'toast ' + type;
-      t.style.display = 'block';
-      setTimeout(() => { t.style.display = 'none'; }, 4000);
-    }
-
-    async function api(url, data) {
-      const res = await fetch(url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(data)
-      });
-      const json = await res.json();
-      if (!res.ok) throw new Error(json.error || 'Request failed');
-      return json;
-    }
-
-    document.getElementById('loginForm').onsubmit = async (e) => {
+    document.getElementById('loginForm').addEventListener('submit', async (e) => {
       e.preventDefault();
-      const dbType = getDBType('loginForm');
-      const body = {
-        username: document.getElementById('loginUser').value,
-        password: document.getElementById('loginPass').value,
-        db_type: dbType
-      };
-      if (dbType === 'turso') {
-        const tursoUrl = getTursoUrl('loginForm');
-        const tursoToken = getTursoToken('loginForm');
-        body.turso_url = tursoUrl;
-        body.turso_token = tursoToken;
-        saveTursoSettings(tursoUrl, tursoToken);
-      } else if (dbType === 'supabase') {
-        const supabaseUrl = getSupabaseUrl('loginForm');
-        const supabaseKey = getSupabaseKey('loginForm');
-        body.supabase_url = supabaseUrl;
-        body.supabase_key = supabaseKey;
-        saveSupabaseSettings(supabaseUrl, supabaseKey);
-      }
+      const errBox = document.getElementById('errBox');
+      const okBox = document.getElementById('okBox');
+      const btn = document.getElementById('submitBtn');
+      const span = document.getElementById('submitLabel');
+      const t = i18n[lang] || i18n.en;
+      errBox.classList.remove('show');
+      okBox.classList.remove('show');
+      btn.disabled = true;
+      span.textContent = authMode === 'signup' ? t.signingUp : t.signingIn;
+
       try {
-        await api('/api/login', body);
+        const payload = {
+          username: document.getElementById('username').value.trim(),
+          password: document.getElementById('password').value,
+          db_type: dbType
+        };
+        const endpoint = authMode === 'signup' ? '/api/signup' : '/api/login';
+        const res = await fetch(endpoint, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload)
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          throw new Error(data.error || 'Request failed');
+        }
+        if (authMode === 'signup') {
+          authMode = 'signin';
+          updateAuthUI();
+          okBox.textContent = 'Account created! You can now sign in.';
+          okBox.classList.add('show');
+          btn.disabled = false;
+          return;
+        }
         window.location.href = '/';
       } catch (err) {
-        showToast(err.message);
+        errBox.textContent = err.message;
+        errBox.classList.add('show');
+        btn.disabled = false;
+        span.textContent = authMode === 'signup' ? t.signup : t.signin;
       }
-    };
-
-    document.getElementById('signupForm').onsubmit = async (e) => {
-      e.preventDefault();
-      const dbType = getDBType('signupForm');
-      const body = {
-        username: document.getElementById('signupUser').value,
-        password: document.getElementById('signupPass').value,
-        db_type: dbType
-      };
-      if (dbType === 'turso') {
-        const tursoUrl = getTursoUrl('signupForm');
-        const tursoToken = getTursoToken('signupForm');
-        body.turso_url = tursoUrl;
-        body.turso_token = tursoToken;
-        saveTursoSettings(tursoUrl, tursoToken);
-      } else if (dbType === 'supabase') {
-        const supabaseUrl = getSupabaseUrl('signupForm');
-        const supabaseKey = getSupabaseKey('signupForm');
-        body.supabase_url = supabaseUrl;
-        body.supabase_key = supabaseKey;
-        saveSupabaseSettings(supabaseUrl, supabaseKey);
-      }
-      try {
-        await api('/api/signup', body);
-        showToast('Account created! Please sign in.', 'success');
-        toggleAuth();
-      } catch (err) {
-        showToast(err.message);
-      }
-    };
+    });
   </script>
 </body>
 </html>

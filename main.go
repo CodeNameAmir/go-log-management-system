@@ -22,10 +22,10 @@ import (
 	"time"
 
 	"github.com/getlantern/systray"
+	"golang.org/x/crypto/bcrypt"
 
 	"log-server/internal/api"
 	"log-server/internal/database"
-	"log-server/internal/supabase"
 )
 
 //go:embed all:web
@@ -58,12 +58,14 @@ var noColor bool
 var quitChan = make(chan os.Signal, 1)
 
 func main() {
+	loadDotEnv(".env")
+
 	addr := flag.String("addr", ":8080", "HTTP listen address")
+	pgURL := flag.String("db-url", os.Getenv("DATABASE_URL"), "PostgreSQL connection URL (postgres://...)")
 	turso := flag.Bool("turso", false, "Use Turso remote database instead of local SQLite")
-	supabaseURL := flag.String("supabase-url", "", "Supabase project URL (https://<project>.supabase.co)")
-	supabaseKey := flag.String("supabase-key", "", "Supabase anonymous key for REST API")
 	dbPath := flag.String("db", "logs.db", "SQLite database file path (or Turso URL like libsql://...)")
 	dbToken := flag.String("db-token", "", "Turso authentication token (for remote databases)")
+	addUser := flag.String("add-user", "", "Create a user (username:password) and exit")
 	uploadDir := flag.String("uploads", "uploads", "Directory for uploaded files")
 	maxUpload := flag.Int64("max-upload", 1<<30, "Max upload size in bytes (default 1 GiB)")
 	debug := flag.Bool("debug", false, "Enable debug logging")
@@ -72,10 +74,9 @@ func main() {
 	serverAddr = *addr
 	noColor = *noColorFlag
 
-	// Load optional configuration from config.json (used as defaults for Supabase and Turso)
+	// Load optional configuration from config.json
 	var fileCfg struct {
-		SupabaseURL string `json:"supabase_url"`
-		SupabaseKey string `json:"supabase_key"`
+		DatabaseURL string `json:"database_url"`
 		TursoURL    string `json:"turso_url"`
 		TursoToken  string `json:"turso_token"`
 	}
@@ -83,7 +84,10 @@ func main() {
 		_ = json.Unmarshal(cfgFile, &fileCfg)
 	}
 
-	// If --turso flag is set, use Turso URL and token from config.json unless overridden by flags
+	if *pgURL == "" {
+		*pgURL = fileCfg.DatabaseURL
+	}
+
 	if *turso {
 		if *dbPath == "logs.db" {
 			*dbPath = fileCfg.TursoURL
@@ -93,21 +97,12 @@ func main() {
 		}
 	}
 
-	// If no Supabase flags provided, use config.json values
-	if *supabaseURL == "" {
-		*supabaseURL = fileCfg.SupabaseURL
-	}
-	if *supabaseKey == "" {
-		*supabaseKey = fileCfg.SupabaseKey
-	}
-
 	// Determine log level based on --debug flag
 	level := slog.LevelInfo
 	if *debug {
 		level = slog.LevelDebug
 	}
 
-	// Custom handler with colored output
 	handler := &coloredHandler{
 		w:     os.Stderr,
 		level: level,
@@ -116,51 +111,58 @@ func main() {
 	logger := slog.New(handler)
 	slog.SetDefault(logger)
 
-	// Propagate color support to the API package
 	api.SetColorEnabled(isTerminalColorSupported())
 
-	// Print startup banner
-	printBanner(*addr, *dbPath, *supabaseURL)
+	localDSN := buildDSN(*dbPath, *dbToken)
+	printBanner(*addr, *dbPath, "")
 
-	// Build DSN for Turso or local SQLite
-	dsn := buildDSN(*dbPath, *dbToken)
-
-	db, err := database.Open(dsn)
+	dbLocal, err := database.Open(localDSN)
 	if err != nil {
-		printError("Database connection failed: %v", err)
+		printError("Local database connection failed: %v", err)
 		os.Exit(1)
 	}
-	defer db.Close()
-	printSuccess("Database: Connected (%s)", *dbPath)
+	defer dbLocal.Close()
+	printSuccess("Local Database: Connected (%s)", *dbPath)
 
-	// Open Turso database (if configured in config.json)
-	var dbTurso *database.DB
-	if fileCfg.TursoURL != "" {
-		dbTurso, err = database.Open(buildDSN(fileCfg.TursoURL, fileCfg.TursoToken))
+	var dbRemote database.Storer
+	if pgDSN := strings.TrimSpace(*pgURL); pgDSN != "" {
+		pgDB, err := database.Open(pgDSN)
 		if err != nil {
-			printWarn("Turso database not available (%v). Only local DB will be used.", err)
+			printWarn("PostgreSQL connection failed (%v). Local SQLite remains available.", err)
 		} else {
-			defer dbTurso.Close()
-			printSuccess("Database: Connected (%s)", fileCfg.TursoURL)
+			defer pgDB.Close()
+			dbRemote = pgDB
+			printSuccess("Shared Database: Connected (PostgreSQL)")
 		}
+	}
+
+	if *addUser != "" {
+		parts := strings.SplitN(*addUser, ":", 2)
+		if len(parts) != 2 || strings.TrimSpace(parts[0]) == "" || len(parts[1]) < 6 {
+			printError("Usage: --add-user username:password (password min 6 chars)")
+			os.Exit(1)
+		}
+		hash, err := bcrypt.GenerateFromPassword([]byte(parts[1]), bcrypt.DefaultCost)
+		if err != nil {
+			printError("Password hash failed: %v", err)
+			os.Exit(1)
+		}
+		target := database.Storer(dbLocal)
+		if dbRemote != nil {
+			target = dbRemote
+		}
+		u, err := target.CreateUser(context.Background(), strings.TrimSpace(parts[0]), string(hash))
+		if err != nil {
+			printError("Create user failed: %v", err)
+			os.Exit(1)
+		}
+		printSuccess("User created: %s (id=%s, dialect=%s)", u.Username, u.ID, target.Dialect())
+		return
 	}
 
 	broker := api.NewBroker()
 	defer broker.Stop()
 	printSuccess("Real-time: Enabled (SSE)")
-
-	// Supabase client (optional)
-	var supabaseClient *supabase.Client
-	if *supabaseURL != "" {
-		sc, err := supabase.New(*supabaseURL, *supabaseKey)
-		if err != nil {
-			printError("Supabase setup failed: %v", err)
-		} else {
-			supabaseClient = sc
-			printSuccess("Supabase: Connected (%s)", *supabaseURL)
-			// printInfo("Supabase: Signup/login via GoTrue, data via PostgREST")
-		}
-	}
 
 	web, err := fs.Sub(webFS, "web")
 	if err != nil {
@@ -168,12 +170,10 @@ func main() {
 		os.Exit(1)
 	}
 
-	srv := api.NewServer(db, dbTurso, supabaseClient, broker, api.Config{
-		UploadDir:   *uploadDir,
-		MaxUpload:   *maxUpload,
-		WebFS:       web,
-		SupabaseURL: *supabaseURL,
-		SupabaseKey: *supabaseKey,
+	srv := api.NewServer(dbLocal, dbRemote, broker, api.Config{
+		UploadDir: *uploadDir,
+		MaxUpload: *maxUpload,
+		WebFS:     web,
 	})
 
 	httpSrv := &http.Server{
@@ -246,6 +246,34 @@ func onReady() {
 // onExit is called when the tray exits.
 func onExit() {
 	// No additional cleanup needed; main will handle server shutdown.
+}
+
+// loadDotEnv reads KEY=VALUE pairs from path (if present) into os.Setenv
+// without overwriting already-set environment variables.
+func loadDotEnv(path string) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return
+	}
+	for _, rawLine := range strings.Split(string(data), "\n") {
+		line := strings.TrimSpace(rawLine)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		line = strings.TrimPrefix(line, "export ")
+		eq := strings.IndexByte(line, '=')
+		if eq <= 0 {
+			continue
+		}
+		key := strings.TrimSpace(line[:eq])
+		val := strings.TrimSpace(line[eq+1:])
+		if len(val) >= 2 && ((val[0] == '"' && val[len(val)-1] == '"') || (val[0] == '\'' && val[len(val)-1] == '\'')) {
+			val = val[1 : len(val)-1]
+		}
+		if key != "" && os.Getenv(key) == "" {
+			_ = os.Setenv(key, val)
+		}
+	}
 }
 
 // buildDSN builds the DSN for libsql (Turso) or local SQLite

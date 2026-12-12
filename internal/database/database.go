@@ -6,103 +6,105 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/url"
 	"path/filepath"
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
+	_ "github.com/jackc/pgx/v5/stdlib"
 	_ "github.com/mattn/go-sqlite3"
 	_ "github.com/tursodatabase/libsql-client-go/libsql"
 
 	"log-server/internal/models"
 )
 
-// Storer is the contract every backing store must satisfy so the HTTP layer
-// can transparently talk to local SQLite, libsql (Turso) or Supabase PostgREST.
-//
-// All implementers (DB for SQLite/libsql and supabase.Client for Postgres via
-// PostgREST) expose the same methods; the chosen backend is decided per
-// request via the SessionManager.
+// Storer is the contract every backing store must satisfy.
 type Storer interface {
 	Close() error
-	ListCategories(ctx context.Context) ([]models.Category, error)
-	GetCategory(ctx context.Context, id int64) (models.Category, error)
-	CreateCategory(ctx context.Context, name, color string) (int64, error)
-	UpdateCategory(ctx context.Context, id int64, name, color string) error
-	DeleteCategory(ctx context.Context, id int64) error
-	CreateLog(ctx context.Context, l *models.Log) (int64, error)
-	CreateLogAndGet(ctx context.Context, l *models.Log) (models.Log, error)
-	UpdateLog(ctx context.Context, l *models.Log) error
-	DeleteLog(ctx context.Context, id int64) (string, error)
-	TogglePin(ctx context.Context, id int64) (bool, error)
-	TogglePinAndGet(ctx context.Context, id int64) (bool, models.Log, error)
-	UpdateLogAndGet(ctx context.Context, l *models.Log) (models.Log, error)
-	GetLog(ctx context.Context, id int64) (models.Log, error)
-	ListLogs(ctx context.Context, f models.Filter) ([]models.Log, int, error)
-	SetAttachment(ctx context.Context, logID int64, name, path string, size int64) error
-	ClearAttachment(ctx context.Context, logID int64) (string, error)
-	Stats(ctx context.Context, userID int64) (models.Stats, error)
-	StatsWithFilter(ctx context.Context, userID int64, since *time.Time) (models.Stats, error)
-	CreateUser(ctx context.Context, username, passwordHash string) (int64, error)
+	Dialect() string
+
+	// Users
+	CreateUser(ctx context.Context, username, passwordHash string) (models.User, error)
 	GetUserByUsername(ctx context.Context, username string) (models.User, error)
-	GetUserByID(ctx context.Context, id int64) (models.User, error)
-	UpdatePassword(ctx context.Context, id int64, passwordHash string) error
+	GetUserByID(ctx context.Context, id string) (models.User, error)
+	UpdatePassword(ctx context.Context, id, passwordHash string, clearMustChange bool) error
+
+	// Sessions
+	CreateSession(ctx context.Context, userID, tokenHash string, expiresAt time.Time) error
+	GetSessionByTokenHash(ctx context.Context, tokenHash string) (models.Session, error)
+	DeleteSessionByTokenHash(ctx context.Context, tokenHash string) error
+	PruneExpiredSessions(ctx context.Context) error
+
+	// Rate limiting
+	CheckRateLimit(ctx context.Context, scope, keyHash string, maxAttempts int, window time.Duration) (bool, error)
+	ResetRateLimit(ctx context.Context, scope, keyHash string) error
+
+	// Categories
+	ListCategories(ctx context.Context, userID string) ([]models.Category, error)
+	GetCategory(ctx context.Context, userID, id string) (models.Category, error)
+	CreateCategory(ctx context.Context, userID, name, color string) (models.Category, error)
+	UpdateCategory(ctx context.Context, userID, id, name, color string) (models.Category, error)
+	DeleteCategory(ctx context.Context, userID, id string) error
+
+	// Tags
+	ListTags(ctx context.Context, userID string) ([]models.Tag, error)
+	GetTag(ctx context.Context, userID, id string) (models.Tag, error)
+	GetOrCreateTagByName(ctx context.Context, userID, name, color string) (models.Tag, error)
+	CreateTag(ctx context.Context, userID, name, color string) (models.Tag, error)
+	UpdateTag(ctx context.Context, userID, id, name, color string) (models.Tag, error)
+	DeleteTag(ctx context.Context, userID, id string) error
+
+	// Logs
+	CreateLogAndGet(ctx context.Context, l *models.Log, tagIDs []string) (models.Log, error)
+	UpdateLogAndGet(ctx context.Context, l *models.Log, tagIDs []string) (models.Log, error)
+	DeleteLog(ctx context.Context, userID, id string) (string, error)
+	TogglePinAndGet(ctx context.Context, userID, id string) (bool, models.Log, error)
+	GetLog(ctx context.Context, userID, id string) (models.Log, error)
+	ListLogs(ctx context.Context, f models.Filter) ([]models.Log, int, error)
+	SetAttachment(ctx context.Context, userID, logID, name, path string, size int64) error
+	ClearAttachment(ctx context.Context, userID, logID string) (string, error)
+
+	// Stats
+	StatsWithFilter(ctx context.Context, userID string, since *time.Time) (models.Stats, error)
+
+	// API Tokens
+	ListAPITokens(ctx context.Context, userID string) ([]models.APIToken, error)
+	CreateAPIToken(ctx context.Context, userID, name, prefix, tokenHash string) (models.APIToken, error)
+	DeleteAPIToken(ctx context.Context, userID, id string) error
+	GetAPITokenByHash(ctx context.Context, tokenHash string) (models.APIToken, error)
+	TouchAPIToken(ctx context.Context, id string) error
 }
 
-// Compile-time assertion: *DB implements Storer.
 var _ Storer = (*DB)(nil)
 
-// DB wraps a *sql.DB with prepared statements for common operations.
+// DB wraps a *sql.DB supporting PostgreSQL (pgx) and SQLite/libSQL.
 type DB struct {
-	conn *sql.DB
-
-	// Prepared statements (read).
-	stmtListLogs          *sql.Stmt
-	stmtCountLogs         *sql.Stmt
-	stmtGetLog            *sql.Stmt
-	stmtListCats          *sql.Stmt
-	stmtGetCat            *sql.Stmt
-	stmtStatsLevels       *sql.Stmt
-	stmtStatsByCat        *sql.Stmt
-	stmtStatsByDay        *sql.Stmt
-	stmtCountCats         *sql.Stmt
-	stmtCountLogsAll      *sql.Stmt
-	stmtGetUserByUsername *sql.Stmt
-	stmtGetUserByID       *sql.Stmt
-
-	// Prepared statements (write).
-	stmtInsertLog    *sql.Stmt
-	stmtUpdateLog    *sql.Stmt
-	stmtDeleteLog    *sql.Stmt
-	stmtPinLog       *sql.Stmt
-	stmtInsertCat    *sql.Stmt
-	stmtUpdateCat    *sql.Stmt
-	stmtDeleteCat    *sql.Stmt
-	stmtInsertAttach *sql.Stmt
-	stmtGetAttach    *sql.Stmt
-	stmtDeleteAttach   *sql.Stmt
-	stmtInsertUser     *sql.Stmt
-	stmtUpdatePassword *sql.Stmt
+	conn    *sql.DB
+	dialect string // "postgres" or "sqlite"
 }
 
-// Open opens (or creates) the SQLite database at path, runs migrations,
-// prepares statements, and seeds default categories when empty.
-// For Turso (libsql:// URLs), the path should be the full URL with auth token.
-func Open(path string) (*DB, error) {
-	var driverName string
-	var dsn string
+// Open opens a PostgreSQL (postgres:// or postgresql://), Turso (libsql://), or local SQLite database.
+func Open(dsnOrPath string) (*DB, error) {
+	var driverName, dsn, dialect string
 
-	// Check if it's a Turso/libsql URL
-	if strings.HasPrefix(path, "libsql://") || strings.HasPrefix(path, "libsqls://") {
+	switch {
+	case strings.HasPrefix(dsnOrPath, "postgres://") || strings.HasPrefix(dsnOrPath, "postgresql://"):
+		driverName = "pgx"
+		dsn = sanitizePostgresDSN(dsnOrPath)
+		dialect = "postgres"
+	case strings.HasPrefix(dsnOrPath, "libsql://") || strings.HasPrefix(dsnOrPath, "libsqls://"):
 		driverName = "libsql"
-		dsn = path
-	} else if strings.HasPrefix(path, "file:") {
-		// Already a DSN with file: prefix (from main.go buildDSN)
+		dsn = dsnOrPath
+		dialect = "sqlite"
+	case strings.HasPrefix(dsnOrPath, "file:"):
 		driverName = "sqlite3"
-		dsn = path
-	} else {
-		// Local SQLite file
+		dsn = dsnOrPath
+		dialect = "sqlite"
+	default:
 		driverName = "sqlite3"
-		dsn = fmt.Sprintf("file:%s?_journal_mode=WAL&_foreign_keys=on&_busy_timeout=5000", path)
+		dsn = fmt.Sprintf("file:%s?_journal_mode=WAL&_foreign_keys=on&_busy_timeout=5000", dsnOrPath)
+		dialect = "sqlite"
 	}
 
 	conn, err := sql.Open(driverName, dsn)
@@ -110,950 +112,1283 @@ func Open(path string) (*DB, error) {
 		return nil, fmt.Errorf("open database: %w", err)
 	}
 
-	// Configure connection pool based on database type
-	if strings.HasPrefix(path, "libsql://") || strings.HasPrefix(path, "libsqls://") {
-		// Turso/libSQL: Use more connections for remote database to reduce latency
-		conn.SetMaxOpenConns(25)
-		conn.SetMaxIdleConns(10)
+	if dialect == "postgres" || strings.HasPrefix(dsnOrPath, "libsql") {
+		conn.SetMaxOpenConns(15)
+		conn.SetMaxIdleConns(5)
 		conn.SetConnMaxLifetime(5 * time.Minute)
 		conn.SetConnMaxIdleTime(2 * time.Minute)
 	} else {
-		// Local SQLite: allow concurrent reads + 1 writer via WAL
 		conn.SetMaxOpenConns(4)
 		conn.SetMaxIdleConns(4)
 		conn.SetConnMaxLifetime(0)
 		conn.SetConnMaxIdleTime(5 * time.Minute)
 	}
 
-	db := &DB{conn: conn}
-	if err := db.migrate(context.Background()); err != nil {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+
+	if err := conn.PingContext(ctx); err != nil {
+		_ = conn.Close()
+		return nil, fmt.Errorf("ping database: %w", err)
+	}
+
+	db := &DB{conn: conn, dialect: dialect}
+	if err := db.migrate(ctx); err != nil {
 		_ = conn.Close()
 		return nil, fmt.Errorf("migrate: %w", err)
 	}
-	if err := db.prepare(); err != nil {
-		_ = conn.Close()
-		return nil, fmt.Errorf("prepare: %w", err)
-	}
-	if err := db.seed(context.Background()); err != nil {
-		_ = conn.Close()
-		return nil, fmt.Errorf("seed: %w", err)
-	}
-	slog.Info("database ready", "path", path)
+	slog.Info("database ready", "dialect", dialect)
 	return db, nil
 }
 
-// Close releases all resources.
-func (db *DB) Close() error {
-	stmts := []*sql.Stmt{
-		db.stmtListLogs, db.stmtCountLogs, db.stmtGetLog,
-		db.stmtListCats, db.stmtGetCat,
-		db.stmtStatsLevels, db.stmtStatsByCat, db.stmtStatsByDay,
-		db.stmtCountCats, db.stmtCountLogsAll,
-		db.stmtInsertLog, db.stmtUpdateLog, db.stmtDeleteLog, db.stmtPinLog,
-		db.stmtInsertCat, db.stmtUpdateCat, db.stmtDeleteCat,
-		db.stmtInsertAttach, db.stmtGetAttach, db.stmtDeleteAttach,
-		db.stmtUpdatePassword,
+func (db *DB) Close() error    { return db.conn.Close() }
+func (db *DB) Dialect() string { return db.dialect }
+
+// rebind converts '?' placeholders to '$1, $2, ...' for PostgreSQL.
+func (db *DB) rebind(query string) string {
+	if db.dialect != "postgres" {
+		return query
 	}
-	for _, s := range stmts {
-		if s != nil {
-			_ = s.Close()
+	var b strings.Builder
+	b.Grow(len(query) + 16)
+	idx := 1
+	for i := 0; i < len(query); i++ {
+		if query[i] == '?' {
+			fmt.Fprintf(&b, "$%d", idx)
+			idx++
+		} else {
+			b.WriteByte(query[i])
 		}
 	}
-	if db.conn != nil {
-		return db.conn.Close()
-	}
-	return nil
+	return b.String()
+}
+
+func (db *DB) exec(ctx context.Context, query string, args ...any) (sql.Result, error) {
+	return db.conn.ExecContext(ctx, db.rebind(query), args...)
+}
+
+func (db *DB) queryRow(ctx context.Context, query string, args ...any) *sql.Row {
+	return db.conn.QueryRowContext(ctx, db.rebind(query), args...)
+}
+
+func (db *DB) query(ctx context.Context, query string, args ...any) (*sql.Rows, error) {
+	return db.conn.QueryContext(ctx, db.rebind(query), args...)
 }
 
 func (db *DB) migrate(ctx context.Context) error {
-	// First, create tables without the user_id index (which may fail if column doesn't exist)
-	schema := `
-	CREATE TABLE IF NOT EXISTS users (
-		id            INTEGER PRIMARY KEY AUTOINCREMENT,
-		username      TEXT NOT NULL UNIQUE,
-		password_hash TEXT NOT NULL,
-		created_at    DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
-	);
-
-	CREATE TABLE IF NOT EXISTS categories (
-		id         INTEGER PRIMARY KEY AUTOINCREMENT,
-		name       TEXT NOT NULL UNIQUE,
-		color      TEXT NOT NULL DEFAULT '#3b82f6',
-		created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
-	);
-
-	CREATE TABLE IF NOT EXISTS logs (
-		id              INTEGER PRIMARY KEY AUTOINCREMENT,
-		message         TEXT NOT NULL,
-		level           TEXT NOT NULL,
-		category_id     INTEGER NOT NULL,
-		pinned          INTEGER NOT NULL DEFAULT 0,
-		created_at      DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-		updated_at      DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-		attachment_name TEXT,
-		attachment_path TEXT,
-		attachment_size INTEGER,
-		user_id         INTEGER,
-		FOREIGN KEY (category_id) REFERENCES categories(id) ON DELETE RESTRICT,
-		FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
-	);
-
-	CREATE INDEX IF NOT EXISTS idx_logs_pinned_id   ON logs(pinned DESC, id DESC);
-	CREATE INDEX IF NOT EXISTS idx_logs_level       ON logs(level);
-	CREATE INDEX IF NOT EXISTS idx_logs_category    ON logs(category_id);
-	CREATE INDEX IF NOT EXISTS idx_logs_created_at  ON logs(created_at);
-	CREATE INDEX IF NOT EXISTS idx_logs_message     ON logs(message);
-	-- idx_logs_user_id is created separately after ensuring column exists
-	`
-	if _, err := db.conn.ExecContext(ctx, schema); err != nil {
-		return err
-	}
-
-	// Ensure user_id column exists in logs table (for existing databases)
-	var columnExists bool
-	err := db.conn.QueryRowContext(ctx, `
-		SELECT count(*) = 1 
-		FROM pragma_table_info('logs') 
-		WHERE name = 'user_id'
-	`).Scan(&columnExists)
-
-	if err != nil {
-		slog.Error("failed to check for user_id column", "err", err)
-	}
-
-	if !columnExists {
-		slog.Info("adding missing user_id column to logs table")
-		// SQLite doesn't support adding FK constraints via ALTER TABLE,
-		// so we add the column without FK and enforce it at application level
-		if _, err := db.conn.ExecContext(ctx, "ALTER TABLE logs ADD COLUMN user_id INTEGER"); err != nil {
-			return fmt.Errorf("failed to add user_id column: %w", err)
+	if db.dialect == "postgres" {
+		// Ensure tables exist with the shared schema (idempotent if already created).
+		stmts := []string{
+			`CREATE TABLE IF NOT EXISTS public.users (
+				id uuid NOT NULL DEFAULT gen_random_uuid(),
+				username text NOT NULL UNIQUE,
+				password_hash text NOT NULL,
+				created_at timestamp with time zone NOT NULL DEFAULT now(),
+				must_change_password boolean NOT NULL DEFAULT false,
+				CONSTRAINT users_pkey PRIMARY KEY (id)
+			)`,
+			`CREATE TABLE IF NOT EXISTS public.categories (
+				id uuid NOT NULL DEFAULT gen_random_uuid(),
+				user_id uuid NOT NULL,
+				name text NOT NULL,
+				color text NOT NULL DEFAULT '#3b82f6'::text,
+				created_at timestamp with time zone NOT NULL DEFAULT now(),
+				CONSTRAINT categories_pkey PRIMARY KEY (id),
+				CONSTRAINT categories_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.users(id) ON DELETE CASCADE
+			)`,
+			`CREATE TABLE IF NOT EXISTS public.tags (
+				id uuid NOT NULL DEFAULT gen_random_uuid(),
+				user_id uuid NOT NULL,
+				name text NOT NULL,
+				color text NOT NULL DEFAULT '#64748b'::text,
+				created_at timestamp with time zone NOT NULL DEFAULT now(),
+				CONSTRAINT tags_pkey PRIMARY KEY (id),
+				CONSTRAINT tags_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.users(id) ON DELETE CASCADE
+			)`,
+			`CREATE TABLE IF NOT EXISTS public.logs (
+				id uuid NOT NULL DEFAULT gen_random_uuid(),
+				user_id uuid NOT NULL,
+				message text NOT NULL,
+				category_id uuid,
+				pinned boolean NOT NULL DEFAULT false,
+				attachment_name text,
+				attachment_path text,
+				attachment_size bigint,
+				created_at timestamp with time zone NOT NULL DEFAULT now(),
+				updated_at timestamp with time zone NOT NULL DEFAULT now(),
+				CONSTRAINT logs_pkey PRIMARY KEY (id),
+				CONSTRAINT logs_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.users(id) ON DELETE CASCADE,
+				CONSTRAINT logs_category_id_fkey FOREIGN KEY (category_id) REFERENCES public.categories(id) ON DELETE SET NULL
+			)`,
+			`CREATE TABLE IF NOT EXISTS public.log_tags (
+				log_id uuid NOT NULL,
+				tag_id uuid NOT NULL,
+				user_id uuid NOT NULL,
+				CONSTRAINT log_tags_pkey PRIMARY KEY (log_id, tag_id),
+				CONSTRAINT log_tags_log_id_fkey FOREIGN KEY (log_id) REFERENCES public.logs(id) ON DELETE CASCADE,
+				CONSTRAINT log_tags_tag_id_fkey FOREIGN KEY (tag_id) REFERENCES public.tags(id) ON DELETE CASCADE
+			)`,
+			`CREATE TABLE IF NOT EXISTS public.api_tokens (
+				id uuid NOT NULL DEFAULT gen_random_uuid(),
+				user_id uuid NOT NULL,
+				name text NOT NULL,
+				token_prefix text NOT NULL,
+				token_hash text NOT NULL UNIQUE,
+				last_used_at timestamp with time zone,
+				created_at timestamp with time zone NOT NULL DEFAULT now(),
+				CONSTRAINT api_tokens_pkey PRIMARY KEY (id),
+				CONSTRAINT api_tokens_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.users(id) ON DELETE CASCADE
+			)`,
+			`CREATE TABLE IF NOT EXISTS public.sessions (
+				id uuid NOT NULL DEFAULT gen_random_uuid(),
+				user_id uuid NOT NULL,
+				token_hash text NOT NULL UNIQUE,
+				expires_at timestamp with time zone NOT NULL,
+				created_at timestamp with time zone NOT NULL DEFAULT now(),
+				CONSTRAINT sessions_pkey PRIMARY KEY (id),
+				CONSTRAINT sessions_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.users(id) ON DELETE CASCADE
+			)`,
+			`CREATE TABLE IF NOT EXISTS public.lb_rate_limits (
+				scope text NOT NULL,
+				key_hash text NOT NULL,
+				window_start timestamp with time zone NOT NULL DEFAULT now(),
+				attempts integer NOT NULL DEFAULT 1,
+				CONSTRAINT lb_rate_limits_pkey PRIMARY KEY (scope, key_hash)
+			)`,
 		}
-	}
-
-	// Create index for user_id now that we know the column exists
-	if _, err := db.conn.ExecContext(ctx, "CREATE INDEX IF NOT EXISTS idx_logs_user_id ON logs(user_id)"); err != nil {
-		slog.Warn("failed to create user_id index", "err", err)
-	}
-
-	return nil
-}
-
-func (db *DB) prepare() error {
-	var err error
-
-	db.stmtInsertLog, err = db.conn.Prepare(`
-		INSERT INTO logs (message, level, category_id, pinned, created_at, updated_at,
-		                  attachment_name, attachment_path, attachment_size, user_id)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-	if err != nil {
-		return err
-	}
-
-	db.stmtUpdateLog, err = db.conn.Prepare(`
-		UPDATE logs
-		SET message = ?, level = ?, category_id = ?, updated_at = ?,
-		    attachment_name = ?, attachment_path = ?, attachment_size = ?
-		WHERE id = ?`)
-	if err != nil {
-		return err
-	}
-
-	db.stmtDeleteLog, err = db.conn.Prepare(`DELETE FROM logs WHERE id = ?`)
-	if err != nil {
-		return err
-	}
-
-	db.stmtPinLog, err = db.conn.Prepare(`UPDATE logs SET pinned = ? WHERE id = ?`)
-	if err != nil {
-		return err
-	}
-
-	db.stmtGetLog, err = db.conn.Prepare(`
-		SELECT l.id, l.user_id, l.message, l.level, l.category_id,
-		       c.name, c.color,
-		       l.pinned, l.created_at, l.updated_at,
-		       l.attachment_name, l.attachment_path, l.attachment_size
-		FROM logs l
-		JOIN categories c ON c.id = l.category_id
-		WHERE l.id = ?`)
-	if err != nil {
-		return err
-	}
-
-	// List/count logs are built dynamically due to dynamic filters, but
-	// we keep reusable base SQL strings and prepare per-call for the
-	// dynamic where-clause. Prepared base statements kept for static queries.
-	db.stmtListLogs = nil  // built on the fly in ListLogs
-	db.stmtCountLogs = nil // built on the fly in ListLogs
-
-	db.stmtInsertCat, err = db.conn.Prepare(`
-		INSERT INTO categories (name, color, created_at) VALUES (?, ?, ?)`)
-	if err != nil {
-		return err
-	}
-	db.stmtUpdateCat, err = db.conn.Prepare(`
-		UPDATE categories SET name = ?, color = ? WHERE id = ?`)
-	if err != nil {
-		return err
-	}
-	db.stmtDeleteCat, err = db.conn.Prepare(`DELETE FROM categories WHERE id = ?`)
-	if err != nil {
-		return err
-	}
-	db.stmtGetCat, err = db.conn.Prepare(`
-		SELECT id, name, color, created_at FROM categories WHERE id = ?`)
-	if err != nil {
-		return err
-	}
-	db.stmtListCats, err = db.conn.Prepare(`
-		SELECT id, name, color, created_at FROM categories ORDER BY name ASC`)
-	if err != nil {
-		return err
-	}
-	db.stmtCountCats, err = db.conn.Prepare(`SELECT COUNT(*) FROM categories`)
-	if err != nil {
-		return err
-	}
-	db.stmtCountLogsAll, err = db.conn.Prepare(`SELECT COUNT(*) FROM logs WHERE user_id = ?`)
-	if err != nil {
-		return err
-	}
-
-	db.stmtStatsLevels, err = db.conn.Prepare(`
-		SELECT level, COUNT(*) FROM logs WHERE user_id = ? GROUP BY level`)
-	if err != nil {
-		return err
-	}
-	db.stmtStatsByCat, err = db.conn.Prepare(`
-		SELECT l.category_id, c.name, c.color, COUNT(*)
-		FROM logs l JOIN categories c ON c.id = l.category_id
-		WHERE l.user_id = ?
-		GROUP BY l.category_id ORDER BY COUNT(*) DESC`)
-	if err != nil {
-		return err
-	}
-	db.stmtStatsByDay, err = db.conn.Prepare(`
-		SELECT date(created_at) AS day, COUNT(*)
-		FROM logs
-		WHERE user_id = ?
-		GROUP BY day
-		ORDER BY day DESC
-		LIMIT 30`)
-	if err != nil {
-		return err
-	}
-
-	db.stmtInsertUser, err = db.conn.Prepare(`
-		INSERT INTO users (username, password_hash, created_at) VALUES (?, ?, ?)`)
-	if err != nil {
-		return err
-	}
-	db.stmtGetUserByUsername, err = db.conn.Prepare(`
-		SELECT id, username, password_hash, created_at FROM users WHERE username = ?`)
-	if err != nil {
-		return err
-	}
-	db.stmtGetUserByID, err = db.conn.Prepare(`
-		SELECT id, username, password_hash, created_at FROM users WHERE id = ?`)
-	if err != nil {
-		return err
-	}
-	db.stmtUpdatePassword, err = db.conn.Prepare(`
-		UPDATE users SET password_hash = ? WHERE id = ?`)
-	if err != nil {
-		return err
-	}
-
-	db.stmtInsertAttach, err = db.conn.Prepare(`
-		UPDATE logs
-		SET attachment_name = ?, attachment_path = ?, attachment_size = ?, updated_at = ?
-		WHERE id = ?`)
-	if err != nil {
-		return err
-	}
-	db.stmtGetAttach, err = db.conn.Prepare(`
-		SELECT id, id, attachment_name, attachment_path, attachment_size
-		FROM logs WHERE id = ? AND attachment_path IS NOT NULL`)
-	if err != nil {
-		return err
-	}
-	db.stmtDeleteAttach, err = db.conn.Prepare(`
-		UPDATE logs SET attachment_name = NULL, attachment_path = NULL,
-		                attachment_size = NULL, updated_at = ? WHERE id = ?`)
-	if err != nil {
-		return err
-	}
-
-	return nil
-}
-
-func (db *DB) seed(ctx context.Context) error {
-	var n int
-	if err := db.stmtCountCats.QueryRowContext(ctx).Scan(&n); err != nil {
-		return err
-	}
-	if n > 0 {
+		for _, s := range stmts {
+			if _, err := db.conn.ExecContext(ctx, s); err != nil {
+				return err
+			}
+		}
 		return nil
 	}
-	defaults := []struct{ name, color string }{
-		{"General", "#3b82f6"},
-		{"System", "#10b981"},
-		{"Download", "#f59e0b"},
-		{"API", "#8b5cf6"},
-		{"Temp", "#ef4444"},
+
+	// SQLite: check if legacy schema (with 'level' column on logs) exists; if so, archive legacy tables.
+	if err := db.archiveLegacySQLiteIfNeeded(ctx); err != nil {
+		return err
 	}
-	now := time.Now().UTC()
-	for _, d := range defaults {
-		if _, err := db.stmtInsertCat.ExecContext(ctx, d.name, d.color, now); err != nil {
+
+	stmts := []string{
+		`CREATE TABLE IF NOT EXISTS users (
+			id TEXT PRIMARY KEY,
+			username TEXT NOT NULL UNIQUE,
+			password_hash TEXT NOT NULL,
+			created_at DATETIME NOT NULL,
+			must_change_password INTEGER NOT NULL DEFAULT 0
+		)`,
+		`CREATE TABLE IF NOT EXISTS categories (
+			id TEXT PRIMARY KEY,
+			user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+			name TEXT NOT NULL,
+			color TEXT NOT NULL DEFAULT '#3b82f6',
+			created_at DATETIME NOT NULL,
+			UNIQUE(user_id, name)
+		)`,
+		`CREATE TABLE IF NOT EXISTS tags (
+			id TEXT PRIMARY KEY,
+			user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+			name TEXT NOT NULL,
+			color TEXT NOT NULL DEFAULT '#64748b',
+			created_at DATETIME NOT NULL,
+			UNIQUE(user_id, name)
+		)`,
+		`CREATE TABLE IF NOT EXISTS logs (
+			id TEXT PRIMARY KEY,
+			user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+			message TEXT NOT NULL,
+			category_id TEXT REFERENCES categories(id) ON DELETE SET NULL,
+			pinned INTEGER NOT NULL DEFAULT 0,
+			attachment_name TEXT,
+			attachment_path TEXT,
+			attachment_size INTEGER,
+			created_at DATETIME NOT NULL,
+			updated_at DATETIME NOT NULL
+		)`,
+		`CREATE TABLE IF NOT EXISTS log_tags (
+			log_id TEXT NOT NULL REFERENCES logs(id) ON DELETE CASCADE,
+			tag_id TEXT NOT NULL REFERENCES tags(id) ON DELETE CASCADE,
+			user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+			PRIMARY KEY (log_id, tag_id)
+		)`,
+		`CREATE TABLE IF NOT EXISTS api_tokens (
+			id TEXT PRIMARY KEY,
+			user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+			name TEXT NOT NULL,
+			token_prefix TEXT NOT NULL,
+			token_hash TEXT NOT NULL UNIQUE,
+			last_used_at DATETIME,
+			created_at DATETIME NOT NULL
+		)`,
+		`CREATE TABLE IF NOT EXISTS sessions (
+			id TEXT PRIMARY KEY,
+			user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+			token_hash TEXT NOT NULL UNIQUE,
+			expires_at DATETIME NOT NULL,
+			created_at DATETIME NOT NULL
+		)`,
+		`CREATE TABLE IF NOT EXISTS lb_rate_limits (
+			scope TEXT NOT NULL,
+			key_hash TEXT NOT NULL,
+			window_start DATETIME NOT NULL,
+			attempts INTEGER NOT NULL DEFAULT 1,
+			PRIMARY KEY (scope, key_hash)
+		)`,
+		`CREATE INDEX IF NOT EXISTS idx_logs_user_created ON logs(user_id, pinned DESC, created_at DESC)`,
+		`CREATE INDEX IF NOT EXISTS idx_logs_category ON logs(category_id)`,
+		`CREATE INDEX IF NOT EXISTS idx_log_tags_tag ON log_tags(tag_id)`,
+		`CREATE INDEX IF NOT EXISTS idx_sessions_token ON sessions(token_hash)`,
+	}
+	for _, s := range stmts {
+		if _, err := db.conn.ExecContext(ctx, s); err != nil {
 			return err
 		}
 	}
-	slog.Info("seeded default categories", "count", len(defaults))
 	return nil
 }
 
-// -------- Categories --------
+func (db *DB) archiveLegacySQLiteIfNeeded(ctx context.Context) error {
+	rows, err := db.conn.QueryContext(ctx, `PRAGMA table_info(logs)`)
+	if err != nil {
+		return nil
+	}
+	defer rows.Close()
 
-// ListCategories returns all categories ordered by name.
-func (db *DB) ListCategories(ctx context.Context) ([]models.Category, error) {
-	rows, err := db.stmtListCats.QueryContext(ctx)
+	hasLevel := false
+	for rows.Next() {
+		var cid int
+		var name, ctype string
+		var notnull int
+		var dflt sql.NullString
+		var pk int
+		if err := rows.Scan(&cid, &name, &ctype, &notnull, &dflt, &pk); err == nil {
+			if name == "level" {
+				hasLevel = true
+			}
+		}
+	}
+	if !hasLevel {
+		return nil
+	}
+
+	ts := time.Now().UTC().Format("20060102150405")
+	slog.Warn("legacy sqlite schema detected; archiving old tables", "suffix", ts)
+	for _, tbl := range []string{"logs", "categories", "users", "attachments"} {
+		_, _ = db.conn.ExecContext(ctx, fmt.Sprintf(`ALTER TABLE %s RENAME TO %s_legacy_%s`, tbl, tbl, ts))
+	}
+	return nil
+}
+
+// ---- Users ----
+
+func (db *DB) CreateUser(ctx context.Context, username, passwordHash string) (models.User, error) {
+	u := models.User{
+		ID:           uuid.NewString(),
+		Username:     strings.TrimSpace(username),
+		PasswordHash: passwordHash,
+		CreatedAt:    time.Now().UTC(),
+	}
+	_, err := db.exec(ctx,
+		`INSERT INTO users (id, username, password_hash, created_at, must_change_password) VALUES (?, ?, ?, ?, FALSE)`,
+		u.ID, u.Username, u.PasswordHash, u.CreatedAt,
+	)
+	if err != nil {
+		if isDuplicateErr(err) {
+			return models.User{}, ErrDuplicate
+		}
+		return models.User{}, err
+	}
+	return u, nil
+}
+
+func (db *DB) GetUserByUsername(ctx context.Context, username string) (models.User, error) {
+	var u models.User
+	err := db.queryRow(ctx,
+		`SELECT id, username, password_hash, must_change_password, created_at FROM users WHERE username = ?`,
+		strings.TrimSpace(username),
+	).Scan(&u.ID, &u.Username, &u.PasswordHash, &u.MustChangePassword, &u.CreatedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return models.User{}, ErrNotFound
+	}
+	return u, err
+}
+
+func (db *DB) GetUserByID(ctx context.Context, id string) (models.User, error) {
+	var u models.User
+	err := db.queryRow(ctx,
+		`SELECT id, username, password_hash, must_change_password, created_at FROM users WHERE id = ?`,
+		id,
+	).Scan(&u.ID, &u.Username, &u.PasswordHash, &u.MustChangePassword, &u.CreatedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return models.User{}, ErrNotFound
+	}
+	return u, err
+}
+
+func (db *DB) UpdatePassword(ctx context.Context, id, passwordHash string, clearMustChange bool) error {
+	res, err := db.exec(ctx,
+		`UPDATE users SET password_hash = ?, must_change_password = ? WHERE id = ?`,
+		passwordHash, !clearMustChange, id,
+	)
+	if err != nil {
+		return err
+	}
+	n, _ := res.RowsAffected()
+	if n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// ---- Sessions ----
+
+func (db *DB) CreateSession(ctx context.Context, userID, tokenHash string, expiresAt time.Time) error {
+	_, err := db.exec(ctx,
+		`INSERT INTO sessions (id, user_id, token_hash, expires_at, created_at) VALUES (?, ?, ?, ?, ?)`,
+		uuid.NewString(), userID, tokenHash, expiresAt.UTC(), time.Now().UTC(),
+	)
+	return err
+}
+
+func (db *DB) GetSessionByTokenHash(ctx context.Context, tokenHash string) (models.Session, error) {
+	var s models.Session
+	err := db.queryRow(ctx,
+		`SELECT id, user_id, token_hash, expires_at, created_at FROM sessions WHERE token_hash = ?`,
+		tokenHash,
+	).Scan(&s.ID, &s.UserID, &s.TokenHash, &s.ExpiresAt, &s.CreatedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return models.Session{}, ErrNotFound
+	}
+	if err != nil {
+		return models.Session{}, err
+	}
+	if time.Now().UTC().After(s.ExpiresAt) {
+		_ = db.DeleteSessionByTokenHash(ctx, tokenHash)
+		return models.Session{}, ErrNotFound
+	}
+	return s, nil
+}
+
+func (db *DB) DeleteSessionByTokenHash(ctx context.Context, tokenHash string) error {
+	_, err := db.exec(ctx, `DELETE FROM sessions WHERE token_hash = ?`, tokenHash)
+	return err
+}
+
+func (db *DB) PruneExpiredSessions(ctx context.Context) error {
+	_, err := db.exec(ctx, `DELETE FROM sessions WHERE expires_at < ?`, time.Now().UTC())
+	return err
+}
+
+// ---- Rate Limits ----
+
+func (db *DB) CheckRateLimit(ctx context.Context, scope, keyHash string, maxAttempts int, window time.Duration) (bool, error) {
+	var windowStart time.Time
+	var attempts int
+	err := db.queryRow(ctx,
+		`SELECT window_start, attempts FROM lb_rate_limits WHERE scope = ? AND key_hash = ?`,
+		scope, keyHash,
+	).Scan(&windowStart, &attempts)
+	now := time.Now().UTC()
+
+	if errors.Is(err, sql.ErrNoRows) {
+		_, insErr := db.exec(ctx,
+			`INSERT INTO lb_rate_limits (scope, key_hash, window_start, attempts) VALUES (?, ?, ?, 1)`,
+			scope, keyHash, now,
+		)
+		return true, insErr
+	}
+	if err != nil {
+		return true, err
+	}
+
+	if now.Sub(windowStart) > window {
+		_, updErr := db.exec(ctx,
+			`UPDATE lb_rate_limits SET window_start = ?, attempts = 1 WHERE scope = ? AND key_hash = ?`,
+			now, scope, keyHash,
+		)
+		return true, updErr
+	}
+
+	if attempts >= maxAttempts {
+		return false, nil
+	}
+
+	_, updErr := db.exec(ctx,
+		`UPDATE lb_rate_limits SET attempts = attempts + 1 WHERE scope = ? AND key_hash = ?`,
+		scope, keyHash,
+	)
+	return true, updErr
+}
+
+func (db *DB) ResetRateLimit(ctx context.Context, scope, keyHash string) error {
+	_, err := db.exec(ctx, `DELETE FROM lb_rate_limits WHERE scope = ? AND key_hash = ?`, scope, keyHash)
+	return err
+}
+
+// ---- Categories ----
+
+func (db *DB) ListCategories(ctx context.Context, userID string) ([]models.Category, error) {
+	rows, err := db.query(ctx, `
+		SELECT c.id, c.user_id, c.name, c.color, c.created_at, COUNT(l.id) AS log_count
+		FROM categories c
+		LEFT JOIN logs l ON l.category_id = c.id AND l.user_id = c.user_id
+		WHERE c.user_id = ?
+		GROUP BY c.id, c.user_id, c.name, c.color, c.created_at
+		ORDER BY LOWER(c.name) ASC`, userID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var out []models.Category
+
+	var cats []models.Category
 	for rows.Next() {
 		var c models.Category
-		if err := rows.Scan(&c.ID, &c.Name, &c.Color, &c.CreatedAt); err != nil {
+		if err := rows.Scan(&c.ID, &c.UserID, &c.Name, &c.Color, &c.CreatedAt, &c.LogCount); err != nil {
 			return nil, err
 		}
-		out = append(out, c)
+		cats = append(cats, c)
 	}
-	return out, rows.Err()
+	return cats, rows.Err()
 }
 
-// GetCategory returns a single category or ErrNotFound.
-func (db *DB) GetCategory(ctx context.Context, id int64) (models.Category, error) {
+func (db *DB) GetCategory(ctx context.Context, userID, id string) (models.Category, error) {
 	var c models.Category
-	err := db.stmtGetCat.QueryRowContext(ctx, id).Scan(&c.ID, &c.Name, &c.Color, &c.CreatedAt)
+	err := db.queryRow(ctx,
+		`SELECT id, user_id, name, color, created_at FROM categories WHERE id = ? AND user_id = ?`,
+		id, userID,
+	).Scan(&c.ID, &c.UserID, &c.Name, &c.Color, &c.CreatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
-		return c, ErrNotFound
+		return models.Category{}, ErrNotFound
 	}
 	return c, err
 }
 
-// CreateCategory inserts a category and returns its ID.
-func (db *DB) CreateCategory(ctx context.Context, name, color string) (int64, error) {
-	now := time.Now().UTC()
-	res, err := db.stmtInsertCat.ExecContext(ctx, name, color, now)
-	if err != nil {
-		if strings.Contains(err.Error(), "UNIQUE constraint") {
-			return 0, ErrDuplicate
-		}
-		return 0, err
+func (db *DB) CreateCategory(ctx context.Context, userID, name, color string) (models.Category, error) {
+	// Enforce per-user uniqueness cleanly even if Postgres table lacks unique constraint on (user_id, name).
+	var existingID string
+	err := db.queryRow(ctx,
+		`SELECT id FROM categories WHERE user_id = ? AND LOWER(name) = LOWER(?)`,
+		userID, name,
+	).Scan(&existingID)
+	if err == nil {
+		return models.Category{}, ErrDuplicate
 	}
-	id, err := res.LastInsertId()
-	if err != nil || id == 0 {
-		// libsql remote fallback
-		var fallbackID int64
-		if err2 := db.conn.QueryRowContext(ctx,
-			`SELECT id FROM categories WHERE name = ? AND created_at = ? ORDER BY id DESC LIMIT 1`,
-			name, now).Scan(&fallbackID); err2 != nil {
-			return 0, fmt.Errorf("create category: %w (fallback also failed: %v)", err, err2)
-		}
-		return fallbackID, nil
-	}
-	return id, nil
-}
 
-// UpdateCategory updates name/color.
-func (db *DB) UpdateCategory(ctx context.Context, id int64, name, color string) error {
-	res, err := db.stmtUpdateCat.ExecContext(ctx, name, color, id)
-	if err != nil {
-		if strings.Contains(err.Error(), "UNIQUE constraint") {
-			return ErrDuplicate
-		}
-		return err
+	c := models.Category{
+		ID:        uuid.NewString(),
+		UserID:    userID,
+		Name:      name,
+		Color:     color,
+		CreatedAt: time.Now().UTC(),
 	}
-	n, _ := res.RowsAffected()
-	// libsql remote may return 0 rows affected even on success
-	if n == 0 {
-		var exists bool
-		if err := db.conn.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM categories WHERE id = ?)`, id).Scan(&exists); err != nil || !exists {
-			return ErrNotFound
-		}
-	}
-	return nil
-}
-
-// DeleteCategory removes a category. Fails if logs reference it.
-func (db *DB) DeleteCategory(ctx context.Context, id int64) error {
-	res, err := db.stmtDeleteCat.ExecContext(ctx, id)
-	if err != nil {
-		if strings.Contains(err.Error(), "FOREIGN KEY") {
-			return ErrInUse
-		}
-		return err
-	}
-	n, _ := res.RowsAffected()
-	if n == 0 {
-		var exists bool
-		if err := db.conn.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM categories WHERE id = ?)`, id).Scan(&exists); err != nil || !exists {
-			return ErrNotFound
-		}
-	}
-	return nil
-}
-
-// -------- Logs --------
-
-// CreateLog inserts a log and returns its ID.
-func (db *DB) CreateLog(ctx context.Context, l *models.Log) (int64, error) {
-	now := time.Now().UTC()
-	pinned := 0
-	if l.Pinned {
-		pinned = 1
-	}
-	var uID sql.NullString
-	if l.UserID != "" {
-		uID.String = l.UserID
-		uID.Valid = true
-	}
-	res, err := db.stmtInsertLog.ExecContext(ctx,
-		l.Message, l.Level, l.CategoryID, pinned, now, now,
-		l.AttachmentName, l.AttachmentPath, l.AttachmentSize, uID,
+	_, err = db.exec(ctx,
+		`INSERT INTO categories (id, user_id, name, color, created_at) VALUES (?, ?, ?, ?, ?)`,
+		c.ID, c.UserID, c.Name, c.Color, c.CreatedAt,
 	)
 	if err != nil {
-		return 0, err
-	}
-	id, err := res.LastInsertId()
-	if err != nil || id == 0 {
-		// libsql remote doesn't support LastInsertId, use RETURNING fallback
-		var fallbackID int64
-		err2 := db.conn.QueryRowContext(ctx,
-			`SELECT id FROM logs WHERE message = ? AND created_at = ? ORDER BY id DESC LIMIT 1`,
-			l.Message, now).Scan(&fallbackID)
-		if err2 != nil {
-			return 0, fmt.Errorf("create log: %w (fallback also failed: %v)", err, err2)
+		if isDuplicateErr(err) {
+			return models.Category{}, ErrDuplicate
 		}
-		return fallbackID, nil
+		return models.Category{}, err
 	}
-	return id, nil
+	return c, nil
 }
 
-// CreateLogAndGet inserts a log and returns the full log with category fields in one operation.
-// This avoids a second round-trip to fetch the log after creation.
-func (db *DB) CreateLogAndGet(ctx context.Context, l *models.Log) (models.Log, error) {
+func (db *DB) UpdateCategory(ctx context.Context, userID, id, name, color string) (models.Category, error) {
+	var dupID string
+	err := db.queryRow(ctx,
+		`SELECT id FROM categories WHERE user_id = ? AND LOWER(name) = LOWER(?) AND id <> ?`,
+		userID, name, id,
+	).Scan(&dupID)
+	if err == nil {
+		return models.Category{}, ErrDuplicate
+	}
+
+	res, err := db.exec(ctx,
+		`UPDATE categories SET name = ?, color = ? WHERE id = ? AND user_id = ?`,
+		name, color, id, userID,
+	)
+	if err != nil {
+		if isDuplicateErr(err) {
+			return models.Category{}, ErrDuplicate
+		}
+		return models.Category{}, err
+	}
+	n, _ := res.RowsAffected()
+	if n == 0 {
+		return models.Category{}, ErrNotFound
+	}
+	return db.GetCategory(ctx, userID, id)
+}
+
+func (db *DB) DeleteCategory(ctx context.Context, userID, id string) error {
+	// Detach logs from this category (category_id is nullable) so deletion never fails on FK.
+	_, _ = db.exec(ctx, `UPDATE logs SET category_id = NULL WHERE category_id = ? AND user_id = ?`, id, userID)
+	res, err := db.exec(ctx, `DELETE FROM categories WHERE id = ? AND user_id = ?`, id, userID)
+	if err != nil {
+		return err
+	}
+	n, _ := res.RowsAffected()
+	if n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// ---- Tags ----
+
+func (db *DB) ListTags(ctx context.Context, userID string) ([]models.Tag, error) {
+	rows, err := db.query(ctx, `
+		SELECT t.id, t.user_id, t.name, t.color, t.created_at, COUNT(lt.log_id) AS log_count
+		FROM tags t
+		LEFT JOIN log_tags lt ON lt.tag_id = t.id AND lt.user_id = t.user_id
+		WHERE t.user_id = ?
+		GROUP BY t.id, t.user_id, t.name, t.color, t.created_at
+		ORDER BY LOWER(t.name) ASC`, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var tags []models.Tag
+	for rows.Next() {
+		var t models.Tag
+		if err := rows.Scan(&t.ID, &t.UserID, &t.Name, &t.Color, &t.CreatedAt, &t.LogCount); err != nil {
+			return nil, err
+		}
+		tags = append(tags, t)
+	}
+	return tags, rows.Err()
+}
+
+func (db *DB) GetTag(ctx context.Context, userID, id string) (models.Tag, error) {
+	var t models.Tag
+	err := db.queryRow(ctx,
+		`SELECT id, user_id, name, color, created_at FROM tags WHERE id = ? AND user_id = ?`,
+		id, userID,
+	).Scan(&t.ID, &t.UserID, &t.Name, &t.Color, &t.CreatedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return models.Tag{}, ErrNotFound
+	}
+	return t, err
+}
+
+func (db *DB) GetOrCreateTagByName(ctx context.Context, userID, name, color string) (models.Tag, error) {
+	clean := strings.TrimPrefix(strings.TrimSpace(name), "#")
+	var t models.Tag
+	err := db.queryRow(ctx,
+		`SELECT id, user_id, name, color, created_at FROM tags WHERE user_id = ? AND LOWER(name) = LOWER(?)`,
+		userID, clean,
+	).Scan(&t.ID, &t.UserID, &t.Name, &t.Color, &t.CreatedAt)
+	if err == nil {
+		return t, nil
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return models.Tag{}, err
+	}
+	if color == "" {
+		color = "#64748b"
+	}
+	return db.CreateTag(ctx, userID, clean, color)
+}
+
+func (db *DB) CreateTag(ctx context.Context, userID, name, color string) (models.Tag, error) {
+	clean := strings.TrimPrefix(strings.TrimSpace(name), "#")
+	var existingID string
+	err := db.queryRow(ctx,
+		`SELECT id FROM tags WHERE user_id = ? AND LOWER(name) = LOWER(?)`,
+		userID, clean,
+	).Scan(&existingID)
+	if err == nil {
+		return models.Tag{}, ErrDuplicate
+	}
+	if color == "" {
+		color = "#64748b"
+	}
+	t := models.Tag{
+		ID:        uuid.NewString(),
+		UserID:    userID,
+		Name:      clean,
+		Color:     color,
+		CreatedAt: time.Now().UTC(),
+	}
+	_, err = db.exec(ctx,
+		`INSERT INTO tags (id, user_id, name, color, created_at) VALUES (?, ?, ?, ?, ?)`,
+		t.ID, t.UserID, t.Name, t.Color, t.CreatedAt,
+	)
+	if err != nil {
+		if isDuplicateErr(err) {
+			return models.Tag{}, ErrDuplicate
+		}
+		return models.Tag{}, err
+	}
+	return t, nil
+}
+
+func (db *DB) UpdateTag(ctx context.Context, userID, id, name, color string) (models.Tag, error) {
+	clean := strings.TrimPrefix(strings.TrimSpace(name), "#")
+	var dupID string
+	err := db.queryRow(ctx,
+		`SELECT id FROM tags WHERE user_id = ? AND LOWER(name) = LOWER(?) AND id <> ?`,
+		userID, clean, id,
+	).Scan(&dupID)
+	if err == nil {
+		return models.Tag{}, ErrDuplicate
+	}
+
+	res, err := db.exec(ctx,
+		`UPDATE tags SET name = ?, color = ? WHERE id = ? AND user_id = ?`,
+		clean, color, id, userID,
+	)
+	if err != nil {
+		return models.Tag{}, err
+	}
+	n, _ := res.RowsAffected()
+	if n == 0 {
+		return models.Tag{}, ErrNotFound
+	}
+	return db.GetTag(ctx, userID, id)
+}
+
+func (db *DB) DeleteTag(ctx context.Context, userID, id string) error {
+	_, _ = db.exec(ctx, `DELETE FROM log_tags WHERE tag_id = ? AND user_id = ?`, id, userID)
+	res, err := db.exec(ctx, `DELETE FROM tags WHERE id = ? AND user_id = ?`, id, userID)
+	if err != nil {
+		return err
+	}
+	n, _ := res.RowsAffected()
+	if n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// ---- Logs ----
+
+func (db *DB) CreateLogAndGet(ctx context.Context, l *models.Log, tagIDs []string) (models.Log, error) {
 	now := time.Now().UTC()
-	pinned := 0
-	if l.Pinned {
-		pinned = 1
+	if l.ID == "" {
+		l.ID = uuid.NewString()
 	}
-	var uID sql.NullString
-	if l.UserID != "" {
-		uID.String = l.UserID
-		uID.Valid = true
+	var catID any
+	if l.CategoryID != nil && *l.CategoryID != "" {
+		catID = *l.CategoryID
 	}
-	res, err := db.stmtInsertLog.ExecContext(ctx,
-		l.Message, l.Level, l.CategoryID, pinned, now, now,
-		l.AttachmentName, l.AttachmentPath, l.AttachmentSize, uID,
+
+	tx, err := db.conn.BeginTx(ctx, nil)
+	if err != nil {
+		return models.Log{}, err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	_, err = tx.ExecContext(ctx, db.rebind(
+		`INSERT INTO logs (id, user_id, message, category_id, pinned, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)`),
+		l.ID, l.UserID, l.Message, catID, l.Pinned, now, now,
 	)
 	if err != nil {
 		return models.Log{}, err
 	}
-	id, _ := res.LastInsertId()
 
-	// libsql remote may not return LastInsertId. Fall back to a SELECT.
-	if id == 0 {
-		if err := db.conn.QueryRowContext(ctx,
-			`SELECT id FROM logs WHERE message = ? AND created_at = ? ORDER BY id DESC LIMIT 1`,
-			l.Message, now).Scan(&id); err != nil {
+	if err := db.replaceLogTagsTx(ctx, tx, l.UserID, l.ID, tagIDs); err != nil {
+		return models.Log{}, err
+	}
+
+	if err := tx.Commit(); err != nil {
+		return models.Log{}, err
+	}
+	return db.GetLog(ctx, l.UserID, l.ID)
+}
+
+func (db *DB) UpdateLogAndGet(ctx context.Context, l *models.Log, tagIDs []string) (models.Log, error) {
+	now := time.Now().UTC()
+	var catID any
+	if l.CategoryID != nil && *l.CategoryID != "" {
+		catID = *l.CategoryID
+	}
+
+	tx, err := db.conn.BeginTx(ctx, nil)
+	if err != nil {
+		return models.Log{}, err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	res, err := tx.ExecContext(ctx, db.rebind(
+		`UPDATE logs SET message = ?, category_id = ?, pinned = ?, updated_at = ? WHERE id = ? AND user_id = ?`),
+		l.Message, catID, l.Pinned, now, l.ID, l.UserID,
+	)
+	if err != nil {
+		return models.Log{}, err
+	}
+	n, _ := res.RowsAffected()
+	if n == 0 {
+		return models.Log{}, ErrNotFound
+	}
+
+	if tagIDs != nil {
+		if err := db.replaceLogTagsTx(ctx, tx, l.UserID, l.ID, tagIDs); err != nil {
 			return models.Log{}, err
 		}
 	}
 
-	// Fetch the full log with category join
-	var full models.Log
-	var nuID sql.NullString
-	err = db.stmtGetLog.QueryRowContext(ctx, id).Scan(
-		&full.ID, &nuID, &full.Message, &full.Level, &full.CategoryID,
-		&full.CategoryName, &full.CategoryColor,
-		&full.Pinned, &full.CreatedAt, &full.UpdatedAt,
-		&full.AttachmentName, &full.AttachmentPath, &full.AttachmentSize,
-	)
-	if err != nil {
+	if err := tx.Commit(); err != nil {
 		return models.Log{}, err
 	}
-	if nuID.Valid {
-		full.UserID = nuID.String
-	}
-	return full, nil
+	return db.GetLog(ctx, l.UserID, l.ID)
 }
 
-// UpdateLog updates a log's core fields (not pinned).
-func (db *DB) UpdateLog(ctx context.Context, l *models.Log) error {
-	now := time.Now().UTC()
-	res, err := db.stmtUpdateLog.ExecContext(ctx,
-		l.Message, l.Level, l.CategoryID, now,
-		l.AttachmentName, l.AttachmentPath, l.AttachmentSize,
-		l.ID,
-	)
-	if err != nil {
+func (db *DB) replaceLogTagsTx(ctx context.Context, tx *sql.Tx, userID, logID string, tagIDs []string) error {
+	if _, err := tx.ExecContext(ctx, db.rebind(`DELETE FROM log_tags WHERE log_id = ? AND user_id = ?`), logID, userID); err != nil {
 		return err
 	}
-	n, _ := res.RowsAffected()
-	// libsql remote may return 0 rows affected even on success
-	if n == 0 {
-		var exists bool
-		if err := db.conn.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM logs WHERE id = ?)`, l.ID).Scan(&exists); err != nil || !exists {
-			return ErrNotFound
+	seen := make(map[string]struct{}, len(tagIDs))
+	for _, tid := range tagIDs {
+		if tid == "" {
+			continue
+		}
+		if _, ok := seen[tid]; ok {
+			continue
+		}
+		seen[tid] = struct{}{}
+		if _, err := tx.ExecContext(ctx, db.rebind(
+			`INSERT INTO log_tags (log_id, tag_id, user_id) VALUES (?, ?, ?)`),
+			logID, tid, userID,
+		); err != nil {
+			return err
 		}
 	}
 	return nil
 }
 
-// DeleteLog deletes a log row. Returns the attachment path (if any) so the
-// caller can remove the file on disk.
-func (db *DB) DeleteLog(ctx context.Context, id int64) (string, error) {
-	// Read current attachment path.
-	var path sql.NullString
-	row := db.conn.QueryRowContext(ctx,
-		`SELECT attachment_path FROM logs WHERE id = ?`, id)
-	if err := row.Scan(&path); err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return "", ErrNotFound
-		}
-		return "", err
-	}
-	res, err := db.stmtDeleteLog.ExecContext(ctx, id)
-	if err != nil {
-		return "", err
-	}
-	n, _ := res.RowsAffected()
-	if n == 0 {
-		var exists bool
-		if err := db.conn.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM logs WHERE id = ?)`, id).Scan(&exists); err != nil || !exists {
-			return "", ErrNotFound
-		}
-	}
-	if path.Valid {
-		return path.String, nil
-	}
-	return "", nil
-}
-
-// TogglePin flips the pinned flag and returns the new state.
-func (db *DB) TogglePin(ctx context.Context, id int64) (bool, error) {
-	var cur int
-	err := db.conn.QueryRowContext(ctx, `SELECT pinned FROM logs WHERE id = ?`, id).Scan(&cur)
-	if errors.Is(err, sql.ErrNoRows) {
-		return false, ErrNotFound
-	}
-	if err != nil {
-		return false, err
-	}
-	next := 0
-	if cur == 0 {
-		next = 1
-	}
-	if _, err := db.stmtPinLog.ExecContext(ctx, next, id); err != nil {
-		return false, err
-	}
-	return next == 1, nil
-}
-
-// TogglePinAndGet flips the pinned flag and returns the full updated log in one operation.
-func (db *DB) TogglePinAndGet(ctx context.Context, id int64) (bool, models.Log, error) {
-	var cur int
-	err := db.conn.QueryRowContext(ctx, `SELECT pinned FROM logs WHERE id = ?`, id).Scan(&cur)
-	if errors.Is(err, sql.ErrNoRows) {
-		return false, models.Log{}, ErrNotFound
-	}
-	if err != nil {
-		return false, models.Log{}, err
-	}
-	next := 0
-	if cur == 0 {
-		next = 1
-	}
-	if _, err := db.stmtPinLog.ExecContext(ctx, next, id); err != nil {
-		return false, models.Log{}, err
-	}
-
-	// Fetch the full log with category join
-	var full models.Log
-	var nuID sql.NullString
-	err = db.stmtGetLog.QueryRowContext(ctx, id).Scan(
-		&full.ID, &nuID, &full.Message, &full.Level, &full.CategoryID,
-		&full.CategoryName, &full.CategoryColor,
-		&full.Pinned, &full.CreatedAt, &full.UpdatedAt,
-		&full.AttachmentName, &full.AttachmentPath, &full.AttachmentSize,
-	)
-	if err != nil {
-		return false, models.Log{}, err
-	}
-	if nuID.Valid {
-		full.UserID = nuID.String
-	}
-	return next == 1, full, nil
-}
-
-// UpdateLogAndGet updates a log and returns the full updated log in one operation.
-func (db *DB) UpdateLogAndGet(ctx context.Context, l *models.Log) (models.Log, error) {
-	now := time.Now().UTC()
-	res, err := db.stmtUpdateLog.ExecContext(ctx,
-		l.Message, l.Level, l.CategoryID, now,
-		l.AttachmentName, l.AttachmentPath, l.AttachmentSize,
-		l.ID,
-	)
-	if err != nil {
-		return models.Log{}, err
-	}
-	n, _ := res.RowsAffected()
-	// libsql remote may return 0 rows affected even on success
-	if n == 0 {
-		var exists bool
-		if err := db.conn.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM logs WHERE id = ?)`, l.ID).Scan(&exists); err != nil || !exists {
-			return models.Log{}, ErrNotFound
-		}
-	}
-
-	// Fetch the full log with category join
-	var full models.Log
-	var nuID sql.NullString
-	err = db.stmtGetLog.QueryRowContext(ctx, l.ID).Scan(
-		&full.ID, &nuID, &full.Message, &full.Level, &full.CategoryID,
-		&full.CategoryName, &full.CategoryColor,
-		&full.Pinned, &full.CreatedAt, &full.UpdatedAt,
-		&full.AttachmentName, &full.AttachmentPath, &full.AttachmentSize,
-	)
-	if err != nil {
-		return models.Log{}, err
-	}
-	if nuID.Valid {
-		full.UserID = nuID.String
-	}
-	return full, nil
-}
-
-// GetLog returns a full log with category fields.
-func (db *DB) GetLog(ctx context.Context, id int64) (models.Log, error) {
-	var l models.Log
-	var uID sql.NullString
-	err := db.stmtGetLog.QueryRowContext(ctx, id).Scan(
-		&l.ID, &uID, &l.Message, &l.Level, &l.CategoryID,
-		&l.CategoryName, &l.CategoryColor,
-		&l.Pinned, &l.CreatedAt, &l.UpdatedAt,
-		&l.AttachmentName, &l.AttachmentPath, &l.AttachmentSize,
-	)
-	if errors.Is(err, sql.ErrNoRows) {
-		return l, ErrNotFound
-	}
-	if err == nil && uID.Valid {
-		l.UserID = uID.String
-	}
-	return l, err
-}
-
-// ListLogs returns logs matching the filter, ordered by pinned DESC, id DESC.
-func (db *DB) ListLogs(ctx context.Context, f models.Filter) ([]models.Log, int, error) {
-	where, args := buildWhere(f)
-
-	var total int
-	countSQL := `SELECT COUNT(*) FROM logs l ` + where
-	if err := db.conn.QueryRowContext(ctx, countSQL, args...).Scan(&total); err != nil {
-		return nil, 0, err
-	}
-
-	listSQL := `
-		SELECT l.id, l.user_id, l.message, l.level, l.category_id,
-		       c.name, c.color,
-		       l.pinned, l.created_at, l.updated_at,
-		       l.attachment_name, l.attachment_path, l.attachment_size
-		FROM logs l
-		JOIN categories c ON c.id = l.category_id
-	` + where + ` ORDER BY l.pinned DESC, l.id DESC`
-
-	if f.Limit > 0 {
-		listSQL += ` LIMIT ? OFFSET ?`
-		args = append(args, f.Limit, f.Offset)
-	}
-
-	rows, err := db.conn.QueryContext(ctx, listSQL, args...)
-	if err != nil {
-		return nil, 0, err
-	}
-	defer rows.Close()
-	var out []models.Log
-	for rows.Next() {
-		var l models.Log
-		var uID sql.NullString
-		if err := rows.Scan(
-			&l.ID, &uID, &l.Message, &l.Level, &l.CategoryID,
-			&l.CategoryName, &l.CategoryColor,
-			&l.Pinned, &l.CreatedAt, &l.UpdatedAt,
-			&l.AttachmentName, &l.AttachmentPath, &l.AttachmentSize,
-		); err != nil {
-			return nil, 0, err
-		}
-		if uID.Valid {
-			l.UserID = uID.String
-		}
-		out = append(out, l)
-	}
-	return out, total, rows.Err()
-}
-
-func buildWhere(f models.Filter) (string, []interface{}) {
-	clauses := []string{}
-	args := []interface{}{}
-	if f.UserID != "" {
-		clauses = append(clauses, `l.user_id = ?`)
-		args = append(args, f.UserID)
-	}
-	if f.Search != "" {
-		clauses = append(clauses, `l.message LIKE ?`)
-		args = append(args, "%"+f.Search+"%")
-	}
-	if f.Level != "" && models.IsValidLevel(f.Level) {
-		clauses = append(clauses, `l.level = ?`)
-		args = append(args, f.Level)
-	}
-	if f.CategoryID > 0 {
-		clauses = append(clauses, `l.category_id = ?`)
-		args = append(args, f.CategoryID)
-	}
-	if f.Pinned != nil {
-		if *f.Pinned {
-			clauses = append(clauses, `l.pinned = 1`)
-		} else {
-			clauses = append(clauses, `l.pinned = 0`)
-		}
-	}
-	if f.HasFile {
-		clauses = append(clauses, `l.attachment_name IS NOT NULL AND l.attachment_name != ''`)
-	}
-	if f.Since != nil {
-		clauses = append(clauses, `l.created_at >= ?`)
-		args = append(args, f.Since.Format(time.RFC3339))
-	}
-	if len(clauses) == 0 {
-		return "", nil
-	}
-	return " WHERE " + strings.Join(clauses, " AND "), args
-}
-
-// -------- Attachments --------
-
-// SetAttachment stores attachment metadata on a log.
-func (db *DB) SetAttachment(ctx context.Context, logID int64, name, path string, size int64) error {
-	now := time.Now().UTC()
-	_, err := db.stmtInsertAttach.ExecContext(ctx, name, path, size, now, logID)
-	return err
-}
-
-// ClearAttachment removes attachment metadata from a log and returns the
-// previous path so the caller can delete the file.
-func (db *DB) ClearAttachment(ctx context.Context, logID int64) (string, error) {
-	var path sql.NullString
-	err := db.conn.QueryRowContext(ctx,
-		`SELECT attachment_path FROM logs WHERE id = ?`, logID).Scan(&path)
+func (db *DB) DeleteLog(ctx context.Context, userID, id string) (string, error) {
+	var attPath sql.NullString
+	err := db.queryRow(ctx, `SELECT attachment_path FROM logs WHERE id = ? AND user_id = ?`, id, userID).Scan(&attPath)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", ErrNotFound
 	}
 	if err != nil {
 		return "", err
 	}
-	now := time.Now().UTC()
-	if _, err := db.stmtDeleteAttach.ExecContext(ctx, now, logID); err != nil {
+
+	_, _ = db.exec(ctx, `DELETE FROM log_tags WHERE log_id = ? AND user_id = ?`, id, userID)
+	res, err := db.exec(ctx, `DELETE FROM logs WHERE id = ? AND user_id = ?`, id, userID)
+	if err != nil {
 		return "", err
 	}
-	if path.Valid {
-		return path.String, nil
+	n, _ := res.RowsAffected()
+	if n == 0 {
+		return "", ErrNotFound
 	}
-	return "", nil
+	return attPath.String, nil
 }
 
-// -------- Stats --------
-
-// Stats returns aggregate stats for the dashboard.
-func (db *DB) Stats(ctx context.Context, userID int64) (models.Stats, error) {
-	return db.StatsWithFilter(ctx, userID, nil)
-}
-
-// StatsWithFilter returns aggregate stats filtered by date.
-func (db *DB) StatsWithFilter(ctx context.Context, userID int64, since *time.Time) (models.Stats, error) {
-	s := models.Stats{}
-	
-	// Build WHERE clause for date filtering
-	whereClause := ""
-	var args []interface{}
-	
-	if since != nil {
-		whereClause = " AND created_at >= ?"
-		args = append(args, since.Format(time.RFC3339))
-	}
-	
-	// Count total logs
-	countSQL := `SELECT COUNT(*) FROM logs WHERE user_id = ?` + whereClause
-	countArgs := append([]interface{}{userID}, args...)
-	if err := db.conn.QueryRowContext(ctx, countSQL, countArgs...).Scan(&s.TotalLogs); err != nil {
-		return s, err
-	}
-	
-	// Count categories
-	if err := db.stmtCountCats.QueryRowContext(ctx).Scan(&s.TotalCategories); err != nil {
-		return s, err
-	}
-	
-	// Stats by level
-	levelsSQL := `SELECT level, COUNT(*) FROM logs WHERE user_id = ?` + whereClause + ` GROUP BY level`
-	levelsArgs := append([]interface{}{userID}, args...)
-	rows, err := db.conn.QueryContext(ctx, levelsSQL, levelsArgs...)
-	if err != nil {
-		return s, err
-	}
-	for rows.Next() {
-		var lvl string
-		var n int64
-		if err := rows.Scan(&lvl, &n); err != nil {
-			rows.Close()
-			return s, err
-		}
-		switch lvl {
-		case models.LevelDebug:
-			s.Debug = n
-		case models.LevelInfo:
-			s.Info = n
-		case models.LevelWarning:
-			s.Warning = n
-		case models.LevelError:
-			s.Error = n
-		case models.LevelCritical:
-			s.Critical = n
-		}
-	}
-	rows.Close()
-
-	// Stats by category - FIX: Add WHERE clause correctly in subquery
-	catSQL := `
-		SELECT c.id, c.name, c.color, COUNT(l.id)
-		FROM categories c
-		LEFT JOIN logs l ON l.category_id = c.id AND l.user_id = ?`
-	if since != nil {
-		catSQL += ` AND l.created_at >= ?`
-	}
-	catSQL += `
-		GROUP BY c.id, c.name, c.color
-		HAVING COUNT(l.id) > 0
-		ORDER BY COUNT(l.id) DESC
-	`
-	catArgs := append([]interface{}{userID}, args...)
-	rows, err = db.conn.QueryContext(ctx, catSQL, catArgs...)
-	if err != nil {
-		return s, err
-	}
-	for rows.Next() {
-		var cc models.CategoryCount
-		if err := rows.Scan(&cc.CategoryID, &cc.CategoryName, &cc.CategoryColor, &cc.Count); err != nil {
-			rows.Close()
-			return s, err
-		}
-		s.ByCategory = append(s.ByCategory, cc)
-	}
-	rows.Close()
-
-	// Stats by day (last 30 days)
-	daySQL := `
-		SELECT DATE(created_at) as day, COUNT(*)
-		FROM logs
-		WHERE user_id = ?` + whereClause + `
-		GROUP BY DATE(created_at)
-		ORDER BY day DESC
-		LIMIT 30
-	`
-	dayArgs := append([]interface{}{userID}, args...)
-	rows, err = db.conn.QueryContext(ctx, daySQL, dayArgs...)
-	if err != nil {
-		return s, err
-	}
-	for rows.Next() {
-		var dc models.DayCount
-		if err := rows.Scan(&dc.Day, &dc.Count); err != nil {
-			rows.Close()
-			return s, err
-		}
-		s.ByDay = append(s.ByDay, dc)
-	}
-	rows.Close()
-	
-	// reverse by day so chart is chronological
-	for i, j := 0, len(s.ByDay)-1; i < j; i, j = i+1, j-1 {
-		s.ByDay[i], s.ByDay[j] = s.ByDay[j], s.ByDay[i]
-	}
-	return s, nil
-}
-
-// -------- Users --------
-
-// CreateUser creates a new user and returns the ID.
-func (db *DB) CreateUser(ctx context.Context, username, passwordHash string) (int64, error) {
-	now := time.Now().UTC()
-	res, err := db.stmtInsertUser.ExecContext(ctx, username, passwordHash, now)
-	if err != nil {
-		if strings.Contains(err.Error(), "UNIQUE constraint") {
-			return 0, ErrDuplicate
-		}
-		return 0, err
-	}
-	id, err := res.LastInsertId()
-	if err != nil || id == 0 {
-		var fallbackID int64
-		if err2 := db.conn.QueryRowContext(ctx,
-			`SELECT id FROM users WHERE username = ?`, username).Scan(&fallbackID); err2 != nil {
-			return 0, fmt.Errorf("create user: %w (fallback also failed: %v)", err, err2)
-		}
-		return fallbackID, nil
-	}
-	return id, nil
-}
-
-// GetUserByUsername retrieves a user by username.
-func (db *DB) GetUserByUsername(ctx context.Context, username string) (models.User, error) {
-	var u models.User
-	err := db.stmtGetUserByUsername.QueryRowContext(ctx, username).Scan(&u.ID, &u.Username, &u.PasswordHash, &u.CreatedAt)
+func (db *DB) TogglePinAndGet(ctx context.Context, userID, id string) (bool, models.Log, error) {
+	var current bool
+	err := db.queryRow(ctx, `SELECT pinned FROM logs WHERE id = ? AND user_id = ?`, id, userID).Scan(&current)
 	if errors.Is(err, sql.ErrNoRows) {
-		return u, ErrNotFound
+		return false, models.Log{}, ErrNotFound
 	}
-	return u, err
+	if err != nil {
+		return false, models.Log{}, err
+	}
+	next := !current
+	if _, err := db.exec(ctx,
+		`UPDATE logs SET pinned = ?, updated_at = ? WHERE id = ? AND user_id = ?`,
+		next, time.Now().UTC(), id, userID,
+	); err != nil {
+		return false, models.Log{}, err
+	}
+	full, err := db.GetLog(ctx, userID, id)
+	return next, full, err
 }
 
-// GetUserByID retrieves a user by ID.
-func (db *DB) GetUserByID(ctx context.Context, id int64) (models.User, error) {
-	var u models.User
-	err := db.stmtGetUserByID.QueryRowContext(ctx, id).Scan(&u.ID, &u.Username, &u.PasswordHash, &u.CreatedAt)
+func (db *DB) GetLog(ctx context.Context, userID, id string) (models.Log, error) {
+	var l models.Log
+	var catID, catName, catColor, attName, attPath sql.NullString
+	var attSize sql.NullInt64
+
+	err := db.queryRow(ctx, `
+		SELECT l.id, l.user_id, l.message, l.category_id, COALESCE(c.name, ''), COALESCE(c.color, ''),
+		       l.pinned, l.attachment_name, l.attachment_path, l.attachment_size, l.created_at, l.updated_at
+		FROM logs l
+		LEFT JOIN categories c ON l.category_id = c.id
+		WHERE l.id = ? AND l.user_id = ?`, id, userID,
+	).Scan(
+		&l.ID, &l.UserID, &l.Message, &catID, &catName, &catColor,
+		&l.Pinned, &attName, &attPath, &attSize, &l.CreatedAt, &l.UpdatedAt,
+	)
 	if errors.Is(err, sql.ErrNoRows) {
-		return u, ErrNotFound
+		return models.Log{}, ErrNotFound
 	}
-	return u, err
+	if err != nil {
+		return models.Log{}, err
+	}
+	if catID.Valid {
+		v := catID.String
+		l.CategoryID = &v
+	}
+	l.CategoryName = catName.String
+	l.CategoryColor = catColor.String
+	if attName.Valid {
+		v := attName.String
+		l.AttachmentName = &v
+	}
+	if attPath.Valid {
+		v := attPath.String
+		l.AttachmentPath = &v
+	}
+	if attSize.Valid {
+		v := attSize.Int64
+		l.AttachmentSize = &v
+	}
+	l.Tags = []models.Tag{}
+	tagsMap, err := db.fetchTagsForLogIDs(ctx, userID, []string{l.ID})
+	if err == nil {
+		if ts, ok := tagsMap[l.ID]; ok {
+			l.Tags = ts
+		}
+	}
+	return l, nil
 }
 
-// UpdatePassword replaces the password hash for a user. Returns ErrNotFound
-// if no user with the given ID exists.
-func (db *DB) UpdatePassword(ctx context.Context, id int64, passwordHash string) error {
-	res, err := db.stmtUpdatePassword.ExecContext(ctx, passwordHash, id)
+func (db *DB) ListLogs(ctx context.Context, f models.Filter) ([]models.Log, int, error) {
+	where, args := db.buildWhere(f)
+
+	var total int
+	countQuery := `SELECT COUNT(DISTINCT l.id) FROM logs l LEFT JOIN categories c ON l.category_id = c.id` + where
+	if err := db.queryRow(ctx, countQuery, args...).Scan(&total); err != nil {
+		return nil, 0, err
+	}
+
+	limit := f.Limit
+	if limit <= 0 {
+		limit = 20
+	}
+	offset := f.Offset
+	if offset < 0 {
+		offset = 0
+	}
+
+	listQuery := `
+		SELECT DISTINCT l.id, l.user_id, l.message, l.category_id, COALESCE(c.name, ''), COALESCE(c.color, ''),
+		       l.pinned, l.attachment_name, l.attachment_path, l.attachment_size, l.created_at, l.updated_at
+		FROM logs l
+		LEFT JOIN categories c ON l.category_id = c.id` + where + `
+		ORDER BY l.pinned DESC, l.created_at DESC
+		LIMIT ? OFFSET ?`
+
+	listArgs := append(append([]any{}, args...), limit, offset)
+	rows, err := db.query(ctx, listQuery, listArgs...)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer rows.Close()
+
+	var logs []models.Log
+	var logIDs []string
+	for rows.Next() {
+		var l models.Log
+		var catID, catName, catColor, attName, attPath sql.NullString
+		var attSize sql.NullInt64
+		if err := rows.Scan(
+			&l.ID, &l.UserID, &l.Message, &catID, &catName, &catColor,
+			&l.Pinned, &attName, &attPath, &attSize, &l.CreatedAt, &l.UpdatedAt,
+		); err != nil {
+			return nil, 0, err
+		}
+		if catID.Valid {
+			v := catID.String
+			l.CategoryID = &v
+		}
+		l.CategoryName = catName.String
+		l.CategoryColor = catColor.String
+		if attName.Valid {
+			v := attName.String
+			l.AttachmentName = &v
+		}
+		if attPath.Valid {
+			v := attPath.String
+			l.AttachmentPath = &v
+		}
+		if attSize.Valid {
+			v := attSize.Int64
+			l.AttachmentSize = &v
+		}
+		l.Tags = []models.Tag{}
+		logs = append(logs, l)
+		logIDs = append(logIDs, l.ID)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, 0, err
+	}
+
+	if len(logIDs) > 0 {
+		tagsMap, err := db.fetchTagsForLogIDs(ctx, f.UserID, logIDs)
+		if err != nil {
+			return nil, 0, err
+		}
+		for i := range logs {
+			if ts, ok := tagsMap[logs[i].ID]; ok {
+				logs[i].Tags = ts
+			}
+		}
+	}
+
+	return logs, total, nil
+}
+
+func (db *DB) buildWhere(f models.Filter) (string, []any) {
+	var conds []string
+	var args []any
+
+	if f.UserID != "" {
+		conds = append(conds, "l.user_id = ?")
+		args = append(args, f.UserID)
+	}
+	if f.CategoryID == "uncategorized" {
+		conds = append(conds, "l.category_id IS NULL")
+	} else if f.CategoryID != "" {
+		conds = append(conds, "l.category_id = ?")
+		args = append(args, f.CategoryID)
+	}
+	if f.TagID != "" {
+		conds = append(conds, "EXISTS (SELECT 1 FROM log_tags lt WHERE lt.log_id = l.id AND lt.tag_id = ?)")
+		args = append(args, f.TagID)
+	}
+	if f.Pinned != nil {
+		conds = append(conds, "l.pinned = ?")
+		args = append(args, *f.Pinned)
+	}
+	if f.HasFile {
+		conds = append(conds, "l.attachment_path IS NOT NULL AND l.attachment_path <> ''")
+	}
+	if f.Since != nil {
+		conds = append(conds, "l.created_at >= ?")
+		args = append(args, f.Since.UTC())
+	}
+	if f.Date != "" {
+		if t, err := time.Parse("2006-01-02", f.Date); err == nil {
+			conds = append(conds, "l.created_at >= ? AND l.created_at < ?")
+			args = append(args, t.UTC(), t.Add(24*time.Hour).UTC())
+		}
+	}
+	if f.Search != "" {
+		likeOp := "LIKE"
+		if db.dialect == "postgres" {
+			likeOp = "ILIKE"
+		}
+		q := strings.TrimSpace(f.Search)
+		tagQ := strings.TrimPrefix(q, "#")
+		pat := "%" + q + "%"
+		tagPat := "%" + tagQ + "%"
+		conds = append(conds, fmt.Sprintf(
+			"(l.message %s ? OR COALESCE(c.name, '') %s ? OR EXISTS (SELECT 1 FROM log_tags lt2 JOIN tags t2 ON lt2.tag_id = t2.id WHERE lt2.log_id = l.id AND t2.name %s ?))",
+			likeOp, likeOp, likeOp,
+		))
+		args = append(args, pat, pat, tagPat)
+	}
+
+	if len(conds) == 0 {
+		return "", args
+	}
+	return " WHERE " + strings.Join(conds, " AND "), args
+}
+
+func (db *DB) fetchTagsForLogIDs(ctx context.Context, userID string, logIDs []string) (map[string][]models.Tag, error) {
+	placeholders := make([]string, len(logIDs))
+	args := make([]any, 0, len(logIDs)+1)
+	for i, id := range logIDs {
+		placeholders[i] = "?"
+		args = append(args, id)
+	}
+	query := fmt.Sprintf(`
+		SELECT lt.log_id, t.id, t.user_id, t.name, t.color, t.created_at
+		FROM log_tags lt
+		JOIN tags t ON lt.tag_id = t.id
+		WHERE lt.log_id IN (%s)`, strings.Join(placeholders, ","))
+	if userID != "" {
+		query += " AND lt.user_id = ?"
+		args = append(args, userID)
+	}
+	query += " ORDER BY LOWER(t.name) ASC"
+
+	rows, err := db.query(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	res := make(map[string][]models.Tag, len(logIDs))
+	for rows.Next() {
+		var logID string
+		var t models.Tag
+		if err := rows.Scan(&logID, &t.ID, &t.UserID, &t.Name, &t.Color, &t.CreatedAt); err != nil {
+			return nil, err
+		}
+		res[logID] = append(res[logID], t)
+	}
+	return res, rows.Err()
+}
+
+func (db *DB) SetAttachment(ctx context.Context, userID, logID, name, path string, size int64) error {
+	res, err := db.exec(ctx,
+		`UPDATE logs SET attachment_name = ?, attachment_path = ?, attachment_size = ?, updated_at = ? WHERE id = ? AND user_id = ?`,
+		name, path, size, time.Now().UTC(), logID, userID,
+	)
 	if err != nil {
 		return err
 	}
 	n, _ := res.RowsAffected()
-	// libsql remote may return 0 rows affected even on success
 	if n == 0 {
-		var exists bool
-		if err := db.conn.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM users WHERE id = ?)`, id).Scan(&exists); err != nil || !exists {
-			return ErrNotFound
-		}
+		return ErrNotFound
 	}
 	return nil
+}
+
+func (db *DB) ClearAttachment(ctx context.Context, userID, logID string) (string, error) {
+	var attPath sql.NullString
+	err := db.queryRow(ctx, `SELECT attachment_path FROM logs WHERE id = ? AND user_id = ?`, logID, userID).Scan(&attPath)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", ErrNotFound
+	}
+	if err != nil {
+		return "", err
+	}
+	_, err = db.exec(ctx,
+		`UPDATE logs SET attachment_name = NULL, attachment_path = NULL, attachment_size = NULL, updated_at = ? WHERE id = ? AND user_id = ?`,
+		time.Now().UTC(), logID, userID,
+	)
+	return attPath.String, err
+}
+
+// ---- Stats ----
+
+func (db *DB) StatsWithFilter(ctx context.Context, userID string, since *time.Time) (models.Stats, error) {
+	var s models.Stats
+
+	where := " WHERE user_id = ?"
+	args := []any{userID}
+	if since != nil {
+		where += " AND created_at >= ?"
+		args = append(args, since.UTC())
+	}
+
+	if err := db.queryRow(ctx, `SELECT COUNT(*) FROM logs`+where, args...).Scan(&s.TotalLogs); err != nil {
+		return s, err
+	}
+	if err := db.queryRow(ctx, `SELECT COUNT(*) FROM logs`+where+` AND pinned = TRUE`, args...).Scan(&s.PinnedLogs); err != nil {
+		return s, err
+	}
+	if err := db.queryRow(ctx, `SELECT COUNT(*) FROM categories WHERE user_id = ?`, userID).Scan(&s.TotalCategories); err != nil {
+		return s, err
+	}
+	if err := db.queryRow(ctx, `SELECT COUNT(DISTINCT tag_id) FROM log_tags WHERE user_id = ?`, userID).Scan(&s.ActiveTags); err != nil {
+		return s, err
+	}
+
+	// ByCategory
+	catRows, err := db.query(ctx, `
+		SELECT COALESCE(c.id::text, ''), COALESCE(c.name, 'Uncategorized'), COALESCE(c.color, '#64748b'), COUNT(l.id)
+		FROM logs l
+		LEFT JOIN categories c ON l.category_id = c.id
+		WHERE l.user_id = ?
+		GROUP BY c.id, c.name, c.color
+		ORDER BY COUNT(l.id) DESC`, userID)
+	if db.dialect == "sqlite" {
+		if catRows != nil {
+			catRows.Close()
+		}
+		catRows, err = db.query(ctx, `
+			SELECT COALESCE(c.id, ''), COALESCE(c.name, 'Uncategorized'), COALESCE(c.color, '#64748b'), COUNT(l.id)
+			FROM logs l
+			LEFT JOIN categories c ON l.category_id = c.id
+			WHERE l.user_id = ?
+			GROUP BY c.id, c.name, c.color
+			ORDER BY COUNT(l.id) DESC`, userID)
+	}
+	if err != nil {
+		return s, err
+	}
+	defer catRows.Close()
+	for catRows.Next() {
+		var cc models.CategoryCount
+		if err := catRows.Scan(&cc.CategoryID, &cc.CategoryName, &cc.CategoryColor, &cc.Count); err != nil {
+			return s, err
+		}
+		s.ByCategory = append(s.ByCategory, cc)
+	}
+
+	// ByTag
+	tagRows, err := db.query(ctx, `
+		SELECT t.id, t.name, t.color, COUNT(lt.log_id)
+		FROM tags t
+		JOIN log_tags lt ON lt.tag_id = t.id
+		WHERE t.user_id = ?
+		GROUP BY t.id, t.name, t.color
+		ORDER BY COUNT(lt.log_id) DESC, LOWER(t.name) ASC`, userID)
+	if err != nil {
+		return s, err
+	}
+	defer tagRows.Close()
+	for tagRows.Next() {
+		var tc models.TagCount
+		if err := tagRows.Scan(&tc.TagID, &tc.TagName, &tc.TagColor, &tc.Count); err != nil {
+			return s, err
+		}
+		s.ByTag = append(s.ByTag, tc)
+	}
+
+	// ByDay (last 30 days)
+	thirtyDaysAgo := time.Now().UTC().AddDate(0, 0, -29).Truncate(24 * time.Hour)
+	dayExpr := `strftime('%Y-%m-%d', created_at)`
+	if db.dialect == "postgres" {
+		dayExpr = `to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD')`
+	}
+	dayRows, err := db.query(ctx, fmt.Sprintf(`
+		SELECT %s AS d, COUNT(*)
+		FROM logs
+		WHERE user_id = ? AND created_at >= ?
+		GROUP BY d
+		ORDER BY d ASC`, dayExpr), userID, thirtyDaysAgo)
+	if err != nil {
+		return s, err
+	}
+	defer dayRows.Close()
+
+	dayCounts := make(map[string]int64)
+	for dayRows.Next() {
+		var d string
+		var cnt int64
+		if err := dayRows.Scan(&d, &cnt); err != nil {
+			return s, err
+		}
+		dayCounts[d] = cnt
+	}
+	for i := 0; i < 30; i++ {
+		d := thirtyDaysAgo.AddDate(0, 0, i).Format("2006-01-02")
+		s.ByDay = append(s.ByDay, models.DayCount{Day: d, Count: dayCounts[d]})
+	}
+
+	return s, nil
+}
+
+// ---- API Tokens ----
+
+func (db *DB) ListAPITokens(ctx context.Context, userID string) ([]models.APIToken, error) {
+	rows, err := db.query(ctx, `
+		SELECT id, user_id, name, token_prefix, token_hash, last_used_at, created_at
+		FROM api_tokens
+		WHERE user_id = ?
+		ORDER BY created_at DESC`, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var tokens []models.APIToken
+	for rows.Next() {
+		var t models.APIToken
+		var lastUsed sql.NullTime
+		if err := rows.Scan(&t.ID, &t.UserID, &t.Name, &t.TokenPrefix, &t.TokenHash, &lastUsed, &t.CreatedAt); err != nil {
+			return nil, err
+		}
+		if lastUsed.Valid {
+			v := lastUsed.Time
+			t.LastUsedAt = &v
+		}
+		tokens = append(tokens, t)
+	}
+	return tokens, rows.Err()
+}
+
+func (db *DB) CreateAPIToken(ctx context.Context, userID, name, prefix, tokenHash string) (models.APIToken, error) {
+	t := models.APIToken{
+		ID:          uuid.NewString(),
+		UserID:      userID,
+		Name:        name,
+		TokenPrefix: prefix,
+		TokenHash:   tokenHash,
+		CreatedAt:   time.Now().UTC(),
+	}
+	_, err := db.exec(ctx,
+		`INSERT INTO api_tokens (id, user_id, name, token_prefix, token_hash, created_at) VALUES (?, ?, ?, ?, ?, ?)`,
+		t.ID, t.UserID, t.Name, t.TokenPrefix, t.TokenHash, t.CreatedAt,
+	)
+	if err != nil {
+		return models.APIToken{}, err
+	}
+	return t, nil
+}
+
+func (db *DB) DeleteAPIToken(ctx context.Context, userID, id string) error {
+	res, err := db.exec(ctx, `DELETE FROM api_tokens WHERE id = ? AND user_id = ?`, id, userID)
+	if err != nil {
+		return err
+	}
+	n, _ := res.RowsAffected()
+	if n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+func (db *DB) GetAPITokenByHash(ctx context.Context, tokenHash string) (models.APIToken, error) {
+	var t models.APIToken
+	var lastUsed sql.NullTime
+	err := db.queryRow(ctx,
+		`SELECT id, user_id, name, token_prefix, token_hash, last_used_at, created_at FROM api_tokens WHERE token_hash = ?`,
+		tokenHash,
+	).Scan(&t.ID, &t.UserID, &t.Name, &t.TokenPrefix, &t.TokenHash, &lastUsed, &t.CreatedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return models.APIToken{}, ErrNotFound
+	}
+	if lastUsed.Valid {
+		v := lastUsed.Time
+		t.LastUsedAt = &v
+	}
+	return t, err
+}
+
+func (db *DB) TouchAPIToken(ctx context.Context, id string) error {
+	_, err := db.exec(ctx, `UPDATE api_tokens SET last_used_at = ? WHERE id = ?`, time.Now().UTC(), id)
+	return err
+}
+
+// ---- Helpers ----
+
+func isDuplicateErr(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "unique") || strings.Contains(msg, "duplicate") || strings.Contains(msg, "23505")
+}
+
+// sanitizePostgresDSN safely percent-encodes unescaped special characters
+// (such as '@', '[', ']', '#') in the password portion of a Postgres URL.
+func sanitizePostgresDSN(raw string) string {
+	idx := strings.Index(raw, "://")
+	if idx == -1 {
+		return raw
+	}
+	scheme := raw[:idx+3]
+	rest := raw[idx+3:]
+	at := strings.LastIndex(rest, "@")
+	if at == -1 {
+		return raw
+	}
+	userinfo := rest[:at]
+	hostpart := rest[at+1:]
+	colon := strings.Index(userinfo, ":")
+	if colon == -1 {
+		return raw
+	}
+	user := userinfo[:colon]
+	pass := userinfo[colon+1:]
+	// If the password contains unescaped characters that break URL parsing, encode it.
+	if strings.ContainsAny(pass, "@[]#/:? ") {
+		return scheme + url.UserPassword(user, pass).String() + "@" + hostpart
+	}
+	return raw
 }
 
 // SafeFileName returns a sanitized base name suitable for storage.
@@ -1061,7 +1396,6 @@ func SafeFileName(name string) string {
 	return filepath.Base(strings.ReplaceAll(strings.ReplaceAll(name, "\\", "_"), "/", "_"))
 }
 
-// sentinel errors
 var (
 	ErrNotFound  = errors.New("not found")
 	ErrDuplicate = errors.New("duplicate")
