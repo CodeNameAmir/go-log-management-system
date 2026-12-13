@@ -34,7 +34,8 @@ var webFS embed.FS
 //go:embed icon.ico
 var trayIcon []byte
 
-const version = "1.3.1"
+// version is injected at build time via -ldflags "-X main.version=...".
+var version = "dev"
 
 // ANSI color codes for terminal output
 const (
@@ -70,7 +71,12 @@ func main() {
 	maxUpload := flag.Int64("max-upload", 1<<30, "Max upload size in bytes (default 1 GiB)")
 	debug := flag.Bool("debug", false, "Enable debug logging")
 	noColorFlag := flag.Bool("no-color", false, "Disable colored terminal output")
+	showVersion := flag.Bool("version", false, "Print version and exit")
 	flag.Parse()
+	if *showVersion {
+		fmt.Println(version)
+		return
+	}
 	serverAddr = *addr
 	noColor = *noColorFlag
 
