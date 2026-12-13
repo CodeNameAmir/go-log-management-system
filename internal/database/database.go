@@ -3,6 +3,7 @@ package database
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -177,6 +178,11 @@ func (db *DB) query(ctx context.Context, query string, args ...any) (*sql.Rows, 
 
 func (db *DB) migrate(ctx context.Context) error {
 	if db.dialect == "postgres" {
+		// Fast path: if core tables already exist in the shared database, skip DDL round-trips.
+		var one int
+		if err := db.conn.QueryRowContext(ctx, `SELECT 1 FROM public.users LIMIT 1`).Scan(&one); err == nil || errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
 		// Ensure tables exist with the shared schema (idempotent if already created).
 		stmts := []string{
 			`CREATE TABLE IF NOT EXISTS public.users (
@@ -953,12 +959,6 @@ func (db *DB) GetLog(ctx context.Context, userID, id string) (models.Log, error)
 func (db *DB) ListLogs(ctx context.Context, f models.Filter) ([]models.Log, int, error) {
 	where, args := db.buildWhere(f)
 
-	var total int
-	countQuery := `SELECT COUNT(DISTINCT l.id) FROM logs l LEFT JOIN categories c ON l.category_id = c.id` + where
-	if err := db.queryRow(ctx, countQuery, args...).Scan(&total); err != nil {
-		return nil, 0, err
-	}
-
 	limit := f.Limit
 	if limit <= 0 {
 		limit = 20
@@ -966,6 +966,78 @@ func (db *DB) ListLogs(ctx context.Context, f models.Filter) ([]models.Log, int,
 	offset := f.Offset
 	if offset < 0 {
 		offset = 0
+	}
+
+	if db.dialect == "postgres" {
+		listQuery := `
+			SELECT l.id, l.user_id, l.message, l.category_id, COALESCE(c.name, ''), COALESCE(c.color, ''),
+			       l.pinned, l.attachment_name, l.attachment_path, l.attachment_size, l.created_at, l.updated_at,
+			       COUNT(*) OVER() AS total_count,
+			       COALESCE((
+			         SELECT json_agg(json_build_object(
+			           'id', t.id, 'user_id', t.user_id, 'name', t.name, 'color', t.color, 'created_at', t.created_at
+			         ) ORDER BY LOWER(t.name) ASC)
+			         FROM log_tags lt
+			         JOIN tags t ON lt.tag_id = t.id
+			         WHERE lt.log_id = l.id
+			       ), '[]'::json) AS tags_json
+			FROM logs l
+			LEFT JOIN categories c ON l.category_id = c.id` + where + `
+			ORDER BY l.pinned DESC, l.created_at DESC
+			LIMIT ? OFFSET ?`
+
+		listArgs := append(append([]any{}, args...), limit, offset)
+		rows, err := db.query(ctx, listQuery, listArgs...)
+		if err != nil {
+			return nil, 0, err
+		}
+		defer rows.Close()
+
+		var logs []models.Log
+		total := 0
+		for rows.Next() {
+			var l models.Log
+			var catID, catName, catColor, attName, attPath sql.NullString
+			var attSize sql.NullInt64
+			var tagsJSON []byte
+			if err := rows.Scan(
+				&l.ID, &l.UserID, &l.Message, &catID, &catName, &catColor,
+				&l.Pinned, &attName, &attPath, &attSize, &l.CreatedAt, &l.UpdatedAt,
+				&total, &tagsJSON,
+			); err != nil {
+				return nil, 0, err
+			}
+			if catID.Valid {
+				v := catID.String
+				l.CategoryID = &v
+			}
+			l.CategoryName = catName.String
+			l.CategoryColor = catColor.String
+			if attName.Valid {
+				v := attName.String
+				l.AttachmentName = &v
+			}
+			if attPath.Valid {
+				v := attPath.String
+				l.AttachmentPath = &v
+			}
+			if attSize.Valid {
+				v := attSize.Int64
+				l.AttachmentSize = &v
+			}
+			l.Tags = []models.Tag{}
+			if len(tagsJSON) > 0 {
+				_ = json.Unmarshal(tagsJSON, &l.Tags)
+			}
+			logs = append(logs, l)
+		}
+		return logs, total, rows.Err()
+	}
+
+	var total int
+	countQuery := `SELECT COUNT(DISTINCT l.id) FROM logs l LEFT JOIN categories c ON l.category_id = c.id` + where
+	if err := db.queryRow(ctx, countQuery, args...).Scan(&total); err != nil {
+		return nil, 0, err
 	}
 
 	listQuery := `
@@ -1164,6 +1236,94 @@ func (db *DB) ClearAttachment(ctx context.Context, userID, logID string) (string
 
 func (db *DB) StatsWithFilter(ctx context.Context, userID string, since *time.Time) (models.Stats, error) {
 	var s models.Stats
+	thirtyDaysAgo := time.Now().UTC().AddDate(0, 0, -29).Truncate(24 * time.Hour)
+
+	if db.dialect == "postgres" {
+		sinceVal := time.Time{}
+		hasSince := false
+		if since != nil {
+			sinceVal = since.UTC()
+			hasSince = true
+		}
+		var raw []byte
+		err := db.queryRow(ctx, `
+			SELECT json_build_object(
+				'total_logs', (SELECT COUNT(*) FROM logs WHERE user_id = ? AND (? = FALSE OR created_at >= ?)),
+				'pinned_logs', (SELECT COUNT(*) FROM logs WHERE user_id = ? AND pinned = TRUE AND (? = FALSE OR created_at >= ?)),
+				'total_categories', (SELECT COUNT(*) FROM categories WHERE user_id = ?),
+				'active_tags', (SELECT COUNT(DISTINCT tag_id) FROM log_tags WHERE user_id = ?),
+				'by_category', COALESCE((
+					SELECT json_agg(row_to_json(t)) FROM (
+						SELECT COALESCE(c.id::text, '') AS category_id,
+						       COALESCE(c.name, 'Uncategorized') AS category_name,
+						       COALESCE(c.color, '#64748b') AS category_color,
+						       COUNT(l.id) AS count
+						FROM logs l
+						LEFT JOIN categories c ON l.category_id = c.id
+						WHERE l.user_id = ?
+						GROUP BY c.id, c.name, c.color
+						ORDER BY COUNT(l.id) DESC
+					) t
+				), '[]'::json),
+				'by_tag', COALESCE((
+					SELECT json_agg(row_to_json(t)) FROM (
+						SELECT tg.id AS tag_id, tg.name AS tag_name, tg.color AS tag_color, COUNT(lt.log_id) AS count
+						FROM tags tg
+						JOIN log_tags lt ON lt.tag_id = tg.id
+						WHERE tg.user_id = ?
+						GROUP BY tg.id, tg.name, tg.color
+						ORDER BY COUNT(lt.log_id) DESC, LOWER(tg.name) ASC
+					) t
+				), '[]'::json),
+				'by_day_raw', COALESCE((
+					SELECT json_agg(row_to_json(t)) FROM (
+						SELECT to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD') AS day, COUNT(*) AS count
+						FROM logs
+						WHERE user_id = ? AND created_at >= ?
+						GROUP BY 1
+						ORDER BY 1 ASC
+					) t
+				), '[]'::json)
+			)`,
+			userID, hasSince, sinceVal,
+			userID, hasSince, sinceVal,
+			userID,
+			userID,
+			userID,
+			userID,
+			userID, thirtyDaysAgo,
+		).Scan(&raw)
+		if err != nil {
+			return s, err
+		}
+		var tmp struct {
+			TotalLogs       int64                  `json:"total_logs"`
+			PinnedLogs      int64                  `json:"pinned_logs"`
+			TotalCategories int64                  `json:"total_categories"`
+			ActiveTags      int64                  `json:"active_tags"`
+			ByCategory      []models.CategoryCount `json:"by_category"`
+			ByTag           []models.TagCount      `json:"by_tag"`
+			ByDayRaw        []models.DayCount      `json:"by_day_raw"`
+		}
+		if err := json.Unmarshal(raw, &tmp); err != nil {
+			return s, err
+		}
+		s.TotalLogs = tmp.TotalLogs
+		s.PinnedLogs = tmp.PinnedLogs
+		s.TotalCategories = tmp.TotalCategories
+		s.ActiveTags = tmp.ActiveTags
+		s.ByCategory = tmp.ByCategory
+		s.ByTag = tmp.ByTag
+		dayCounts := make(map[string]int64, len(tmp.ByDayRaw))
+		for _, dc := range tmp.ByDayRaw {
+			dayCounts[dc.Day] = dc.Count
+		}
+		for i := 0; i < 30; i++ {
+			d := thirtyDaysAgo.AddDate(0, 0, i).Format("2006-01-02")
+			s.ByDay = append(s.ByDay, models.DayCount{Day: d, Count: dayCounts[d]})
+		}
+		return s, nil
+	}
 
 	where := " WHERE user_id = ?"
 	args := []any{userID}
@@ -1238,7 +1398,6 @@ func (db *DB) StatsWithFilter(ctx context.Context, userID string, since *time.Ti
 	}
 
 	// ByDay (last 30 days)
-	thirtyDaysAgo := time.Now().UTC().AddDate(0, 0, -29).Truncate(24 * time.Hour)
 	dayExpr := `strftime('%Y-%m-%d', created_at)`
 	if db.dialect == "postgres" {
 		dayExpr = `to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD')`
@@ -1386,7 +1545,14 @@ func sanitizePostgresDSN(raw string) string {
 	pass := userinfo[colon+1:]
 	// If the password contains unescaped characters that break URL parsing, encode it.
 	if strings.ContainsAny(pass, "@[]#/:? ") {
-		return scheme + url.UserPassword(user, pass).String() + "@" + hostpart
+		raw = scheme + url.UserPassword(user, pass).String() + "@" + hostpart
+	}
+	if !strings.Contains(raw, "default_query_exec_mode=") {
+		if strings.Contains(raw, "?") {
+			raw += "&default_query_exec_mode=simple_protocol"
+		} else {
+			raw += "?default_query_exec_mode=simple_protocol"
+		}
 	}
 	return raw
 }

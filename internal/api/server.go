@@ -15,18 +15,26 @@ import (
 	"github.com/google/uuid"
 
 	"log-server/internal/database"
+	"log-server/internal/models"
 )
+
+type cachedSession struct {
+	sess     models.Session
+	cachedAt time.Time
+}
 
 // Server wires together the HTTP routes and shared dependencies.
 type Server struct {
-	mux       *http.ServeMux
-	broker    *Broker
-	webFS     fs.FS
-	uploadDir string
-	maxUpload int64
-	dbLocal   database.Storer
-	mu        sync.RWMutex
-	dbRemote  database.Storer
+	mux          *http.ServeMux
+	broker       *Broker
+	webFS        fs.FS
+	uploadDir    string
+	maxUpload    int64
+	dbLocal      database.Storer
+	mu           sync.RWMutex
+	dbRemote     database.Storer
+	sessMu       sync.RWMutex
+	sessionCache map[string]cachedSession
 }
 
 // Config holds tunables for the HTTP server.
@@ -46,13 +54,14 @@ func NewServer(dbLocal, dbRemote database.Storer, broker *Broker, cfg Config) *S
 	}
 
 	s := &Server{
-		mux:       http.NewServeMux(),
-		broker:    broker,
-		webFS:     cfg.WebFS,
-		uploadDir: cfg.UploadDir,
-		maxUpload: cfg.MaxUpload,
-		dbLocal:   dbLocal,
-		dbRemote:  dbRemote,
+		mux:          http.NewServeMux(),
+		broker:       broker,
+		webFS:        cfg.WebFS,
+		uploadDir:    cfg.UploadDir,
+		maxUpload:    cfg.MaxUpload,
+		dbLocal:      dbLocal,
+		dbRemote:     dbRemote,
+		sessionCache: make(map[string]cachedSession),
 	}
 
 	if err := os.MkdirAll(cfg.UploadDir, 0o755); err != nil {
@@ -84,6 +93,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("POST /api/ingest", s.handleIngestWebhook)
 
 	// Protected API
+	s.mux.HandleFunc("GET /api/bootstrap", s.RequireAuth(s.handleBootstrap))
 	s.mux.HandleFunc("GET /api/events", s.RequireAuth(s.broker.ServeHTTP))
 	s.mux.HandleFunc("GET /api/stats", s.RequireAuth(s.handleStats))
 
@@ -170,6 +180,90 @@ func (s *Server) handleLoginPage(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	http.ServeFileFS(w, r, s.webFS, "templates/login.html")
+}
+
+func (s *Server) handleBootstrap(w http.ResponseWriter, r *http.Request) {
+	userID := getUserID(r)
+	db := s.dbFor(r)
+	ctx := r.Context()
+
+	var (
+		user       models.User
+		cats       []models.Category
+		tags       []models.Tag
+		stats      models.Stats
+		logs       []models.Log
+		total      int
+		wg         sync.WaitGroup
+		firstErr   error
+		errMu      sync.Mutex
+	)
+	recordErr := func(err error) {
+		if err != nil {
+			errMu.Lock()
+			if firstErr == nil {
+				firstErr = err
+			}
+			errMu.Unlock()
+		}
+	}
+
+	wg.Add(5)
+	go func() { defer wg.Done(); u, e := db.GetUserByID(ctx, userID); user = u; recordErr(e) }()
+	go func() { defer wg.Done(); c, e := db.ListCategories(ctx, userID); cats = c; recordErr(e) }()
+	go func() { defer wg.Done(); t, e := db.ListTags(ctx, userID); tags = t; recordErr(e) }()
+	go func() { defer wg.Done(); st, e := db.StatsWithFilter(ctx, userID, nil); stats = st; recordErr(e) }()
+	go func() {
+		defer wg.Done()
+		l, tot, e := db.ListLogs(ctx, models.Filter{UserID: userID, Limit: 20, Offset: 0})
+		logs, total = l, tot
+		recordErr(e)
+	}()
+	wg.Wait()
+
+	if firstErr != nil {
+		slog.Error("bootstrap", "err", firstErr)
+		writeError(w, http.StatusInternalServerError, "failed to load workspace")
+		return
+	}
+	if cats == nil {
+		cats = []models.Category{}
+	}
+	if tags == nil {
+		tags = []models.Tag{}
+	}
+	if logs == nil {
+		logs = []models.Log{}
+	}
+	if stats.ByCategory == nil {
+		stats.ByCategory = []models.CategoryCount{}
+	}
+	if stats.ByTag == nil {
+		stats.ByTag = []models.TagCount{}
+	}
+	if stats.ByDay == nil {
+		stats.ByDay = []models.DayCount{}
+	}
+
+	label := "Local SQLite"
+	if db.Dialect() == "postgres" {
+		label = "Supabase Postgres"
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"user": map[string]any{
+			"id":                   user.ID,
+			"username":             user.Username,
+			"must_change_password": user.MustChangePassword,
+			"dialect":              db.Dialect(),
+		},
+		"storage_label": label,
+		"categories":    cats,
+		"tags":          tags,
+		"stats":         stats,
+		"logs":          logs,
+		"total":         total,
+	})
 }
 
 func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) {

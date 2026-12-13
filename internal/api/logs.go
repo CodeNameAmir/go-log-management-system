@@ -54,7 +54,7 @@ func (s *Server) handleCreateLog(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	catID, err := s.validateOptionalCategory(r, userID, req.CategoryID)
+	catID, err := s.validateRequiredCategory(r, userID, req.CategoryID)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
@@ -116,7 +116,7 @@ func (s *Server) handleUpdateLog(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	catID, err := s.validateOptionalCategory(r, userID, req.CategoryID)
+	catID, err := s.validateRequiredCategory(r, userID, req.CategoryID)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
@@ -268,13 +268,13 @@ func (s *Server) handleListLogs(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-func (s *Server) validateOptionalCategory(r *http.Request, userID string, raw *string) (*string, error) {
+func (s *Server) validateRequiredCategory(r *http.Request, userID string, raw *string) (*string, error) {
 	if raw == nil {
-		return nil, nil
+		return nil, errors.New("category required")
 	}
 	v := strings.TrimSpace(*raw)
 	if v == "" || v == "uncategorized" {
-		return nil, nil
+		return nil, errors.New("category required")
 	}
 	if _, err := uuid.Parse(v); err != nil {
 		return nil, errors.New("invalid category_id")
