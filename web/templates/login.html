@@ -8,37 +8,56 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Vazirmatn:wght@400;500;600;700&display=swap" rel="stylesheet">
   <style>
-    :root[data-theme="dark"] {
-      --bg: #0b0e14;
-      --surface: #131720;
-      --surface-2: #0e1219;
-      --border: #232936;
+    :root, :root[data-theme="dark"] {
+      --bg: #0f1115;
+      --surface: #15181e;
+      --surface-2: #0f1115;
+      --border: rgba(255, 255, 255, 0.08);
+      --border-strong: rgba(255, 255, 255, 0.14);
       --border-focus: #3b82f6;
-      --text: #f1f5f9;
-      --text-muted: #8b949e;
-      --text-dim: #64748b;
+      --text: #eef0f4;
+      --text-muted: #a1a8b3;
+      --text-dim: #6e7684;
       --primary: #3b82f6;
       --primary-hover: #2563eb;
       --danger: #ef4444;
-      --danger-bg: rgba(239, 68, 68, 0.12);
-      --btn-ghost: #181d27;
-      --btn-ghost-hover: #212836;
+      --danger-bg: rgba(239, 68, 68, 0.1);
+      --btn-ghost: #15181e;
+      --btn-ghost-hover: #212630;
     }
-    :root[data-theme="light"] {
-      --bg: #f8fafc;
-      --surface: #ffffff;
-      --surface-2: #f1f5f9;
-      --border: #e2e8f0;
+    :root[data-theme="midnight"] {
+      --bg: #090e1a;
+      --surface: #0f172a;
+      --surface-2: #090e1a;
+      --border: rgba(148, 163, 184, 0.12);
+      --border-strong: rgba(148, 163, 184, 0.22);
       --border-focus: #3b82f6;
-      --text: #0f172a;
-      --text-muted: #475569;
-      --text-dim: #64748b;
+      --text: #e8edf7;
+      --text-muted: #98a6c0;
+      --text-dim: #667594;
       --primary: #3b82f6;
       --primary-hover: #2563eb;
+      --danger: #f87171;
+      --danger-bg: rgba(248, 113, 113, 0.1);
+      --btn-ghost: #0f172a;
+      --btn-ghost-hover: #1d2a48;
+    }
+    :root[data-theme="light"] {
+      --bg: #f5f5f4;
+      --surface: #ffffff;
+      --surface-2: #f5f5f4;
+      --border: rgba(15, 23, 42, 0.09);
+      --border-strong: rgba(15, 23, 42, 0.16);
+      --border-focus: #2563eb;
+      --text: #18181b;
+      --text-muted: #52525b;
+      --text-dim: #71717a;
+      --primary: #2563eb;
+      --primary-hover: #1d4ed8;
       --danger: #dc2626;
       --danger-bg: rgba(220, 38, 38, 0.08);
       --btn-ghost: #ffffff;
-      --btn-ghost-hover: #f1f5f9;
+      --btn-ghost-hover: #e7e5e4;
     }
 
     * { box-sizing: border-box; margin: 0; padding: 0; }
@@ -104,9 +123,8 @@
       max-width: 420px;
       background: var(--surface);
       border: 1px solid var(--border);
-      border-radius: 14px;
+      border-radius: 12px;
       padding: 28px;
-      box-shadow: 0 20px 45px rgba(0, 0, 0, 0.25);
     }
     .card h1 {
       font-size: 1.25rem;

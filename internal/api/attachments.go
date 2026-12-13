@@ -14,6 +14,10 @@ import (
 )
 
 func (s *Server) handleUploadAttachment(w http.ResponseWriter, r *http.Request) {
+	if s.dbFor(r).Dialect() == "postgres" {
+		writeError(w, http.StatusForbidden, "file attachments are disabled for cloud database")
+		return
+	}
 	userID := getUserID(r)
 	id, err := paramID(r, "id")
 	if err != nil {
@@ -126,6 +130,10 @@ func (s *Server) handleUploadAttachment(w http.ResponseWriter, r *http.Request) 
 }
 
 func (s *Server) handleDeleteAttachment(w http.ResponseWriter, r *http.Request) {
+	if s.dbFor(r).Dialect() == "postgres" {
+		writeError(w, http.StatusForbidden, "file attachments are disabled for cloud database")
+		return
+	}
 	userID := getUserID(r)
 	id, err := paramID(r, "id")
 	if err != nil {

@@ -9,45 +9,71 @@
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Vazirmatn:wght@400;500;600;700&display=swap" rel="stylesheet">
   <script src="/static/chart.umd.min.js"></script>
   <style>
-    :root[data-theme="dark"] {
-      --bg: #0b0e14;
-      --sidebar: #0e1219;
-      --surface: #131720;
-      --surface-2: #0d1118;
-      --surface-hover: #191f2b;
-      --pinned-row: rgba(245, 158, 11, 0.06);
-      --border: #212734;
-      --border-strong: #2d3546;
-      --text: #f1f5f9;
-      --text-muted: #8b949e;
-      --text-dim: #64748b;
+    :root, :root[data-theme="dark"] {
+      --bg: #0f1115;
+      --sidebar: #15181e;
+      --surface: #15181e;
+      --surface-2: #0f1115;
+      --surface-elevated: #1b1f27;
+      --surface-hover: #212630;
+      --pinned-row: rgba(234, 179, 8, 0.07);
+      --border: rgba(255, 255, 255, 0.08);
+      --border-strong: rgba(255, 255, 255, 0.14);
+      --text: #eef0f4;
+      --text-muted: #a1a8b3;
+      --text-dim: #6e7684;
+      --primary: #3b82f6;
+      --primary-hover: #2563eb;
+      --amber: #eab308;
+      --danger: #ef4444;
+      --danger-bg: rgba(239, 68, 68, 0.1);
+      --success: #22c55e;
+      --modal-backdrop: rgba(0, 0, 0, 0.7);
+      color-scheme: dark;
+    }
+    :root[data-theme="midnight"] {
+      --bg: #090e1a;
+      --sidebar: #0f172a;
+      --surface: #0f172a;
+      --surface-2: #090e1a;
+      --surface-elevated: #162038;
+      --surface-hover: #1d2a48;
+      --pinned-row: rgba(245, 158, 11, 0.08);
+      --border: rgba(148, 163, 184, 0.12);
+      --border-strong: rgba(148, 163, 184, 0.22);
+      --text: #e8edf7;
+      --text-muted: #98a6c0;
+      --text-dim: #667594;
       --primary: #3b82f6;
       --primary-hover: #2563eb;
       --amber: #f59e0b;
-      --danger: #ef4444;
-      --danger-bg: rgba(239, 68, 68, 0.12);
-      --success: #10b981;
-      --modal-backdrop: rgba(0, 0, 0, 0.65);
+      --danger: #f87171;
+      --danger-bg: rgba(248, 113, 113, 0.1);
+      --success: #34d399;
+      --modal-backdrop: rgba(0, 0, 0, 0.72);
+      color-scheme: dark;
     }
     :root[data-theme="light"] {
-      --bg: #f8fafc;
+      --bg: #f5f5f4;
       --sidebar: #ffffff;
       --surface: #ffffff;
-      --surface-2: #f1f5f9;
-      --surface-hover: #f1f5f9;
-      --pinned-row: rgba(245, 158, 11, 0.08);
-      --border: #e2e8f0;
-      --border-strong: #cbd5e1;
-      --text: #0f172a;
-      --text-muted: #475569;
-      --text-dim: #64748b;
-      --primary: #3b82f6;
-      --primary-hover: #2563eb;
-      --amber: #d97706;
+      --surface-2: #f5f5f4;
+      --surface-elevated: #f0f0ee;
+      --surface-hover: #e7e5e4;
+      --pinned-row: rgba(217, 119, 6, 0.07);
+      --border: rgba(15, 23, 42, 0.09);
+      --border-strong: rgba(15, 23, 42, 0.16);
+      --text: #18181b;
+      --text-muted: #52525b;
+      --text-dim: #71717a;
+      --primary: #2563eb;
+      --primary-hover: #1d4ed8;
+      --amber: #b45309;
       --danger: #dc2626;
       --danger-bg: rgba(220, 38, 38, 0.08);
-      --success: #059669;
+      --success: #16a34a;
       --modal-backdrop: rgba(15, 23, 42, 0.45);
+      color-scheme: light;
     }
 
     * { box-sizing: border-box; margin: 0; padding: 0; }
@@ -150,7 +176,7 @@
       transition: background 0.15s, color 0.15s;
     }
     .sb-item:hover { background: var(--surface-hover); color: var(--text); }
-    .sb-item.active { background: var(--surface-hover); color: var(--text); font-weight: 600; }
+    .sb-item.active { background: var(--surface-elevated); color: var(--text); font-weight: 500; }
     .sb-item-left { display: flex; align-items: center; gap: 9px; min-width: 0; }
     .sb-item-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .sb-item-right { display: flex; align-items: center; gap: 4px; flex-shrink: 0; }
@@ -186,7 +212,7 @@
       align-items: center;
       justify-content: space-between;
       gap: 12px;
-      background: var(--bg);
+      background: var(--surface);
       position: sticky;
       top: 0;
       z-index: 30;
@@ -338,17 +364,18 @@
     table { width: 100%; border-collapse: collapse; }
     th {
       text-align: start;
-      font-size: 0.76rem;
+      font-size: 0.75rem;
       font-weight: 600;
       color: var(--text-muted);
-      padding: 11px 14px;
+      background: var(--surface-elevated);
+      padding: 10px 14px;
       border-bottom: 1px solid var(--border);
       white-space: nowrap;
     }
     td {
-      padding: 12px 14px;
+      padding: 10px 14px;
       border-bottom: 1px solid var(--border);
-      font-size: 0.85rem;
+      font-size: 0.84rem;
       vertical-align: middle;
     }
     tr:last-child td { border-bottom: none; }
@@ -363,30 +390,55 @@
       white-space: nowrap;
     }
     .msg-cell {
-      max-width: 520px;
+      max-width: 560px;
+      width: 48%;
       cursor: pointer;
     }
     .msg-text {
-      display: -webkit-box;
-      -webkit-line-clamp: 2;
-      -webkit-box-orient: vertical;
+      white-space: nowrap;
       overflow: hidden;
+      text-overflow: ellipsis;
       line-height: 1.45;
-      word-break: break-word;
     }
     .att-badge {
       display: inline-flex;
       align-items: center;
       gap: 4px;
-      margin-top: 4px;
-      font-size: 0.74rem;
+      margin-top: 3px;
+      font-size: 0.73rem;
       color: var(--primary);
     }
     .tags-cell {
       display: flex;
-      flex-direction: column;
-      gap: 4px;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 10px;
     }
+    .existing-tags-wrap {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px;
+      margin-top: 10px;
+      font-size: 0.76rem;
+      color: var(--text-dim);
+    }
+    .existing-tag-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      background: var(--surface-elevated);
+      border: 1px solid var(--border);
+      color: var(--text-muted);
+      padding: 3px 9px;
+      border-radius: 6px;
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 0.75rem;
+      cursor: pointer;
+      transition: border-color 0.15s, color 0.15s, background 0.15s;
+    }
+    .existing-tag-btn:hover { border-color: var(--border-strong); color: var(--text); }
+    .existing-tag-btn.selected { border-color: var(--primary); color: var(--text); background: rgba(59, 130, 246, 0.12); }
     .tag-chip-inline {
       display: inline-flex;
       align-items: center;
@@ -820,7 +872,6 @@
           </div>
           <select class="filter-select" id="catFilter" onchange="onFilterChange()">
             <option value="">All categories</option>
-            <option value="uncategorized">Uncategorized</option>
           </select>
           <input type="date" class="filter-date" id="dateFilter" onchange="onFilterChange()">
           <button class="btn" id="pinnedFilterBtn" onclick="togglePinnedFilter()">
@@ -936,7 +987,7 @@
       </div>
       <div class="field">
         <label>Message</label>
-        <textarea id="logMessage" placeholder="Write your log entry..."></textarea>
+        <textarea id="logMessage" dir="auto" placeholder="Write a log note, command snippet, link, or event..."></textarea>
       </div>
       <div class="row-2" style="margin-bottom:14px">
         <div class="field" style="flex:1;margin:0">
@@ -945,17 +996,19 @@
         </div>
         <label class="check-label" style="margin-top:18px">
           <input type="checkbox" id="logPinned">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--amber)" stroke-width="2"><path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/></svg>
           <span>Pin to top of feed</span>
         </label>
       </div>
       <div class="field">
         <label>Tags (press Enter or comma to add)</label>
         <div class="chip-input-box" id="tagChipBox" onclick="document.getElementById('tagChipInput').focus()">
-          <input type="text" id="tagChipInput" placeholder="Add tag..." list="tagSuggestions">
+          <input type="text" id="tagChipInput" placeholder="prod, nginx, backup..." list="tagSuggestions">
           <datalist id="tagSuggestions"></datalist>
         </div>
+        <div class="existing-tags-wrap" id="existingTagsWrap" style="display:none"></div>
       </div>
-      <div class="field">
+      <div class="field" id="attachmentField">
         <label>Attachment (optional)</label>
         <input type="file" id="logAttachmentFile" style="font-size:0.82rem;color:var(--text-muted)">
         <div id="existingAttachmentWrap" style="margin-top:6px;font-size:0.8rem;display:none"></div>
@@ -1106,6 +1159,7 @@
   <script>
     const SWATCHES = ['#3b82f6','#10b981','#f59e0b','#ec4899','#8b5cf6','#06b6d4','#ef4444','#84cc16','#f97316','#64748b'];
     let state = {
+      dialect: 'postgres',
       view: 'all', // all | pinned | stats
       categoryId: '',
       tagId: '',
@@ -1134,7 +1188,7 @@
       document.documentElement.setAttribute('lang', lang);
       document.documentElement.setAttribute('dir', lang === 'fa' ? 'rtl' : 'ltr');
       document.getElementById('setLangLabel').textContent = lang === 'fa' ? 'فارسی' : 'English';
-      document.getElementById('setThemeLabel').textContent = theme === 'dark' ? 'Dark' : 'Light';
+      document.getElementById('setThemeLabel').textContent = theme.charAt(0).toUpperCase() + theme.slice(1);
     }
     function toggleLang() {
       lang = lang === 'en' ? 'fa' : 'en';
@@ -1142,7 +1196,8 @@
       applyPrefs();
     }
     function toggleTheme() {
-      theme = theme === 'dark' ? 'light' : 'dark';
+      const order = ['dark', 'midnight', 'light'];
+      theme = order[(order.indexOf(theme) + 1) % order.length];
       localStorage.setItem('lb_theme', theme);
       applyPrefs();
       if (state.view === 'stats') loadStats();
@@ -1166,11 +1221,13 @@
     }
 
     function relTime(iso) {
-      const diff = Math.max(0, (Date.now() - new Date(iso).getTime()) / 1000);
-      if (diff < 60) return 'just now';
+      const dt = new Date(iso);
+      const diff = Math.max(0, (Date.now() - dt.getTime()) / 1000);
+      if (diff < 60) return Math.floor(diff) + 's ago';
       if (diff < 3600) return Math.floor(diff / 60) + 'm ago';
       if (diff < 86400) return Math.floor(diff / 3600) + 'h ago';
-      return Math.floor(diff / 86400) + 'd ago';
+      if (diff < 7 * 86400) return Math.floor(diff / 86400) + 'd ago';
+      return dt.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
     }
 
     async function api(url, opts = {}) {
@@ -1185,14 +1242,25 @@
       applyPrefs();
       renderSwatches();
       try {
-        const [me, cfg] = await Promise.all([api('/api/me'), api('/api/config')]);
-        document.getElementById('navUsername').textContent = me.username;
-        document.getElementById('storageLabel').textContent = cfg.storage_label || 'Postgres';
-        if (me.must_change_password) {
+        const boot = await api('/api/bootstrap');
+        state.dialect = boot.user.dialect || 'sqlite';
+        document.getElementById('navUsername').textContent = boot.user.username;
+        document.getElementById('storageLabel').textContent = boot.storage_label || 'Postgres';
+        document.getElementById('attachmentField').style.display = state.dialect === 'postgres' ? 'none' : 'block';
+        if (boot.user.must_change_password) {
           toast('Please update your temporary password in Settings.');
         }
+        state.categories = boot.categories || [];
+        state.tags = boot.tags || [];
+        state.logs = boot.logs || [];
+        state.total = boot.total || 0;
+        document.getElementById('sbAllCount').textContent = boot.stats.total_logs || 0;
+        document.getElementById('sbPinnedCount').textContent = boot.stats.pinned_logs || 0;
+        renderCategoriesUI();
+        renderTagsUI();
+        renderLogs();
+        renderPagination();
       } catch (e) { console.error(e); }
-      await refreshSidebarAndData();
       connectSSE();
     }
 
@@ -1212,13 +1280,17 @@
 
     async function loadCategories() {
       state.categories = await api('/api/categories');
+      renderCategoriesUI();
+    }
+
+    function renderCategoriesUI() {
       const sb = document.getElementById('sbCategories');
       const sel = document.getElementById('catFilter');
       const logSel = document.getElementById('logCategory');
 
       const curFilter = sel.value;
-      sel.innerHTML = '<option value="">All categories</option><option value="uncategorized">Uncategorized</option>';
-      logSel.innerHTML = '<option value="">Uncategorized</option>';
+      sel.innerHTML = '<option value="">All categories</option>';
+      logSel.innerHTML = '';
 
       if (!state.categories.length) {
         sb.innerHTML = '<div class="sb-empty sb-hide">No categories yet</div>';
@@ -1248,6 +1320,10 @@
 
     async function loadTags() {
       state.tags = await api('/api/tags');
+      renderTagsUI();
+    }
+
+    function renderTagsUI() {
       const sb = document.getElementById('sbTags');
       const dl = document.getElementById('tagSuggestions');
       dl.innerHTML = state.tags.map(t => `<option value="${esc(t.name)}">`).join('');
@@ -1295,7 +1371,7 @@
       document.getElementById('pageTitle').textContent = isStats ? 'Statistics' : (v === 'pinned' ? 'Pinned' : 'All Logs');
 
       if (isStats) loadStats();
-      else { loadCategories(); loadTags(); loadLogs(); }
+      else { renderCategoriesUI(); renderTagsUI(); loadLogs(); }
     }
 
     function filterByCategory(id) {
@@ -1303,7 +1379,10 @@
       state.categoryId = state.categoryId === id ? '' : id;
       state.page = 1;
       document.getElementById('catFilter').value = state.categoryId;
-      setView('all');
+      document.getElementById('logsView').style.display = 'block';
+      document.getElementById('statsView').classList.remove('show');
+      renderCategoriesUI();
+      loadLogs();
     }
 
     function filterByTag(id) {
@@ -1312,14 +1391,14 @@
       state.page = 1;
       document.getElementById('logsView').style.display = 'block';
       document.getElementById('statsView').classList.remove('show');
-      loadTags();
+      renderTagsUI();
       loadLogs();
     }
 
     function onFilterChange() {
       state.categoryId = document.getElementById('catFilter').value;
       state.page = 1;
-      loadCategories();
+      renderCategoriesUI();
       loadLogs();
     }
 
@@ -1371,11 +1450,11 @@
       tbody.innerHTML = state.logs.map(l => {
         const catHtml = l.category_name
           ? `<span class="cat-pill"><span class="dot" style="background:${esc(l.category_color)}"></span>${esc(l.category_name)}</span>`
-          : `<span style="color:var(--text-dim)">Uncategorized</span>`;
-        const tagsHtml = (l.tags || []).map(t =>
-          `<span class="tag-chip-inline" style="color:${esc(t.color)}" onclick="filterByTag('${t.id}')">#${esc(t.name)}</span>`
-        ).join('');
-        const attHtml = l.attachment_name
+          : `<span style="color:var(--text-dim)">—</span>`;
+        const tagsHtml = (l.tags && l.tags.length)
+          ? l.tags.map(t => `<span class="tag-chip-inline" onclick="filterByTag('${t.id}')"><span style="color:${esc(t.color)}">#</span>${esc(t.name)}</span>`).join('')
+          : `<span style="color:var(--text-dim)">—</span>`;
+        const attHtml = (state.dialect !== 'postgres' && l.attachment_name)
           ? `<div class="att-badge">📎 ${esc(l.attachment_name)}</div>` : '';
         return `
           <tr class="${l.pinned ? 'pinned-row' : ''}">
@@ -1387,7 +1466,7 @@
             </td>
             <td>${catHtml}</td>
             <td class="msg-cell" onclick="openDetail('${l.id}')">
-              <div class="msg-text">${esc(l.message)}</div>
+              <div class="msg-text" dir="auto">${esc(l.message)}</div>
               ${attHtml}
             </td>
             <td><div class="tags-cell">${tagsHtml}</div></td>
@@ -1483,16 +1562,23 @@
 
     /* Log Modal */
     function openLogModal(id = null) {
+      if (!state.categories.length) {
+        toast('Create a category first');
+        openCategoryModal();
+        return;
+      }
       state.editingLogId = id;
       const log = id ? state.logs.find(x => x.id === id) : null;
       document.getElementById('logModalTitle').textContent = log ? 'Edit Log' : 'New Log';
       document.getElementById('logMessage').value = log ? log.message : '';
-      document.getElementById('logCategory').value = (log && log.category_id) ? log.category_id : '';
+      const defCat = state.categories.find(c => c.name.toLowerCase() === 'general')?.id || state.categories[0]?.id || '';
+      document.getElementById('logCategory').value = (log && log.category_id) ? log.category_id : defCat;
       document.getElementById('logPinned').checked = log ? !!log.pinned : false;
+      document.getElementById('attachmentField').style.display = state.dialect === 'postgres' ? 'none' : 'block';
       document.getElementById('logAttachmentFile').value = '';
 
       const attWrap = document.getElementById('existingAttachmentWrap');
-      if (log && log.attachment_name) {
+      if (state.dialect !== 'postgres' && log && log.attachment_name) {
         attWrap.style.display = 'block';
         attWrap.innerHTML = `Attached: <a href="/uploads/${esc(log.attachment_path)}" style="color:var(--primary)">${esc(log.attachment_name)}</a> <button class="btn btn-sm btn-danger" style="margin-inline-start:8px" onclick="removeAttachment('${log.id}')">Remove</button>`;
       } else {
@@ -1514,6 +1600,23 @@
         chip.innerHTML = `#${esc(name)} <button type="button" onclick="removeModalTag(${idx})">&times;</button>`;
         box.insertBefore(chip, inp);
       });
+
+      const exWrap = document.getElementById('existingTagsWrap');
+      if (!state.tags.length) {
+        exWrap.style.display = 'none';
+      } else {
+        exWrap.style.display = 'flex';
+        exWrap.innerHTML = `<span>Existing:</span>` + state.tags.map(t => {
+          const active = state.modalTags.some(n => n.toLowerCase() === t.name.toLowerCase());
+          return `<button type="button" class="existing-tag-btn ${active ? 'selected' : ''}" onclick="toggleExistingTag('${esc(t.name)}')"><span style="color:${esc(t.color)}">#</span>${esc(t.name)}</button>`;
+        }).join('');
+      }
+    }
+    function toggleExistingTag(name) {
+      const idx = state.modalTags.findIndex(n => n.toLowerCase() === name.toLowerCase());
+      if (idx >= 0) state.modalTags.splice(idx, 1);
+      else state.modalTags.push(name);
+      renderModalTags();
     }
     function removeModalTag(idx) { state.modalTags.splice(idx, 1); renderModalTags(); }
 
@@ -1532,15 +1635,16 @@
     async function saveLog() {
       const msg = document.getElementById('logMessage').value.trim();
       if (!msg) return toast('Message is required');
+      const catVal = document.getElementById('logCategory').value;
+      if (!catVal) return toast('Category is required');
       const pendingTag = document.getElementById('tagChipInput').value.replace(/^#/, '').trim();
       if (pendingTag && !state.modalTags.includes(pendingTag)) {
         state.modalTags.push(pendingTag);
         document.getElementById('tagChipInput').value = '';
       }
-      const catVal = document.getElementById('logCategory').value;
       const payload = {
         message: msg,
-        category_id: catVal ? catVal : null,
+        category_id: catVal,
         pinned: document.getElementById('logPinned').checked,
         tags: state.modalTags
       };
@@ -1550,7 +1654,7 @@
         : await api('/api/logs', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
 
       const fileInput = document.getElementById('logAttachmentFile');
-      if (fileInput.files.length > 0) {
+      if (state.dialect !== 'postgres' && fileInput.files.length > 0) {
         const fd = new FormData();
         fd.append('file', fileInput.files[0]);
         await api(`/api/logs/${saved.id}/attachments`, { method: 'POST', body: fd });
@@ -1861,9 +1965,13 @@
       }
     });
 
+    let sseTimer = null;
     function connectSSE() {
       const es = new EventSource('/api/events');
-      const refresh = () => refreshSidebarAndData();
+      const refresh = () => {
+        clearTimeout(sseTimer);
+        sseTimer = setTimeout(() => refreshSidebarAndData(), 600);
+      };
       ['log.created','log.updated','log.deleted','log.pinned','category.created','category.updated','category.deleted','tag.created','tag.updated','tag.deleted','import.completed'].forEach(ev => {
         es.addEventListener(ev, refresh);
       });

@@ -14,6 +14,7 @@ import (
 	"golang.org/x/crypto/bcrypt"
 
 	"log-server/internal/database"
+	"log-server/internal/models"
 )
 
 const (
@@ -54,7 +55,8 @@ func randomHexToken(nBytes int) (string, error) {
 	return hex.EncodeToString(b), nil
 }
 
-// RequireAuth verifies the persistent session cookie against the active database's sessions table.
+// RequireAuth verifies the persistent session cookie against the active database's sessions table,
+// using a short-lived in-memory cache to avoid a remote DB round-trip on every request.
 func (s *Server) RequireAuth(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		cookie, err := r.Cookie(sessionKey)
@@ -63,18 +65,37 @@ func (s *Server) RequireAuth(next http.HandlerFunc) http.HandlerFunc {
 			return
 		}
 
-		db := s.dbFor(r)
-		sess, err := db.GetSessionByTokenHash(r.Context(), hashToken(cookie.Value))
-		if err != nil {
-			http.SetCookie(w, &http.Cookie{
-				Name:     sessionKey,
-				Value:    "",
-				Path:     "/",
-				MaxAge:   -1,
-				HttpOnly: true,
-			})
-			respondUnauthorized(w, r)
-			return
+		tokHash := hashToken(cookie.Value)
+		now := time.Now().UTC()
+
+		s.sessMu.RLock()
+		cached, ok := s.sessionCache[tokHash]
+		s.sessMu.RUnlock()
+
+		var sess models.Session
+		if ok && now.Sub(cached.cachedAt) < 2*time.Minute && now.Before(cached.sess.ExpiresAt) {
+			sess = cached.sess
+		} else {
+			db := s.dbFor(r)
+			var err error
+			sess, err = db.GetSessionByTokenHash(r.Context(), tokHash)
+			if err != nil {
+				s.sessMu.Lock()
+				delete(s.sessionCache, tokHash)
+				s.sessMu.Unlock()
+				http.SetCookie(w, &http.Cookie{
+					Name:     sessionKey,
+					Value:    "",
+					Path:     "/",
+					MaxAge:   -1,
+					HttpOnly: true,
+				})
+				respondUnauthorized(w, r)
+				return
+			}
+			s.sessMu.Lock()
+			s.sessionCache[tokHash] = cachedSession{sess: sess, cachedAt: now}
+			s.sessMu.Unlock()
 		}
 
 		r.Header.Set("X-User-ID", sess.UserID)
@@ -252,7 +273,11 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 	if cookie, err := r.Cookie(sessionKey); err == nil && cookie.Value != "" {
-		_ = s.dbFor(r).DeleteSessionByTokenHash(r.Context(), hashToken(cookie.Value))
+		tokHash := hashToken(cookie.Value)
+		s.sessMu.Lock()
+		delete(s.sessionCache, tokHash)
+		s.sessMu.Unlock()
+		_ = s.dbFor(r).DeleteSessionByTokenHash(r.Context(), tokHash)
 	}
 
 	for _, name := range []string{sessionKey, dbTypeKey} {
