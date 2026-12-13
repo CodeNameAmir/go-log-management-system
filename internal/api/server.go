@@ -87,6 +87,7 @@ func (s *Server) routes() {
 
 	// Public config
 	s.mux.HandleFunc("GET /api/config", s.handleConfig)
+	s.mux.HandleFunc("POST /api/config/postgres", s.handleConfigurePostgres)
 	s.mux.HandleFunc("GET /login", s.handleLoginPage)
 
 	// Webhook log ingestion via API token
@@ -283,6 +284,70 @@ func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
 		"local_signup_enabled": true,
 		"cloud_signup_enabled": false,
 	})
+}
+
+func (s *Server) handleConfigurePostgres(w http.ResponseWriter, r *http.Request) {
+	// Once Postgres is already connected, require an authenticated session to change it.
+	if s.getRemoteDB() != nil {
+		cookie, err := r.Cookie(sessionKey)
+		if err != nil || cookie.Value == "" {
+			writeError(w, http.StatusUnauthorized, "already configured; sign in to update")
+			return
+		}
+		if _, err := s.dbFor(r).GetSessionByTokenHash(r.Context(), hashToken(cookie.Value)); err != nil {
+			writeError(w, http.StatusUnauthorized, "unauthorized")
+			return
+		}
+	}
+
+	var req struct {
+		DatabaseURL string `json:"database_url"`
+	}
+	if err := readJSON(w, r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+
+	dsn := strings.TrimSpace(req.DatabaseURL)
+	if !strings.HasPrefix(dsn, "postgres://") && !strings.HasPrefix(dsn, "postgresql://") {
+		writeError(w, http.StatusBadRequest, "database_url must start with postgres:// or postgresql://")
+		return
+	}
+
+	pgDB, err := database.Open(dsn)
+	if err != nil {
+		slog.Warn("postgres setup connection failed", "err", err)
+		writeError(w, http.StatusBadRequest, fmt.Sprintf("connection failed: %v", err))
+		return
+	}
+
+	if err := saveDatabaseURLToConfig("config.json", dsn); err != nil {
+		_ = pgDB.Close()
+		slog.Error("save config.json", "err", err)
+		writeError(w, http.StatusInternalServerError, "connected, but failed to save config.json")
+		return
+	}
+
+	s.setRemoteDB(pgDB)
+	slog.Info("shared database connected via web setup (PostgreSQL)")
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"postgres_connected": true,
+	})
+}
+
+func saveDatabaseURLToConfig(path, databaseURL string) error {
+	cfg := make(map[string]any)
+	if data, err := os.ReadFile(path); err == nil {
+		_ = json.Unmarshal(data, &cfg)
+	}
+	cfg["database_url"] = databaseURL
+	out, err := json.MarshalIndent(cfg, "", "    ")
+	if err != nil {
+		return err
+	}
+	out = append(out, '\n')
+	return os.WriteFile(path, out, 0o600)
 }
 
 func (s *Server) requireAuthHandler(next http.Handler) http.Handler {

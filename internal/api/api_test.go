@@ -199,3 +199,24 @@ func TestVerifyV2PasswordHash(t *testing.T) {
 		t.Fatalf("expected plain bcrypt hash to verify, got: %v", err)
 	}
 }
+
+func TestConfigurePostgresValidation(t *testing.T) {
+	srv, db, _ := setupTestServer(t)
+
+	// Invalid URL scheme must be rejected with 400.
+	req := httptest.NewRequest(http.MethodPost, "/api/config/postgres", bytes.NewBufferString(`{"database_url":"mysql://localhost/db"}`))
+	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, req)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for invalid scheme, got %d: %s", rec.Code, rec.Body.String())
+	}
+
+	// Once a remote DB is configured, unauthenticated updates must be rejected with 401.
+	srv.setRemoteDB(db)
+	req2 := httptest.NewRequest(http.MethodPost, "/api/config/postgres", bytes.NewBufferString(`{"database_url":"postgresql://user:pass@localhost:5432/db"}`))
+	rec2 := httptest.NewRecorder()
+	srv.ServeHTTP(rec2, req2)
+	if rec2.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 when already configured, got %d: %s", rec2.Code, rec2.Body.String())
+	}
+}
