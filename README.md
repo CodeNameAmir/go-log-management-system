@@ -50,6 +50,7 @@ Open `http://localhost:8080`, select **Supabase Postgres**, and sign in with you
 | `-max-upload` | `1073741824` | Max upload size (bytes) |
 | `-debug` | `false` | Enable debug logging |
 | `-no-color` | `false` | Disable colored terminal output |
+| `-version` | `false` | Print version and exit |
 
 ## Webhook Ingestion
 
@@ -69,6 +70,19 @@ go test -v ./...
 go vet ./...
 go build -o log-server .
 ```
+
+## Releases & Publishing
+
+Pre-built binaries and archives for **Windows (`amd64`)**, **Linux (`amd64`)**, and **macOS (`arm64`)** are published on the [GitHub Releases](https://github.com/CodeNameAmir/go-log-management-system/releases) page.
+
+To publish a new release, create and push a semantic version tag starting with `v`:
+
+```bash
+git tag v1.3.2
+git push origin v1.3.2
+```
+
+Pushing a `v*` tag automatically triggers the [Release workflow](.github/workflows/release.yml) in GitHub Actions, which runs tests, builds native binaries with CGO enabled and embedded assets, injects the tag version into the binary, and publishes the GitHub Release once all platform builds succeed.
 
 ## License
 
