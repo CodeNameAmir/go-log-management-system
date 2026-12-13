@@ -328,6 +328,21 @@
         <button type="button" id="switchModeBtn" onclick="toggleAuthMode()" style="background:none;border:none;color:var(--primary);font-weight:600;cursor:pointer;font-family:inherit;margin-inline-start:4px">Sign Up</button>
       </div>
       <p class="note" id="cloudNote" data-i18n="note">Public registration is disabled for cloud database.</p>
+
+      <form id="pgSetupBox" style="display:none;margin-top:16px;padding-top:14px;border-top:1px solid var(--border)">
+        <div class="field" style="margin-bottom:10px">
+          <label for="pgUrlInput" data-i18n="pgSetupLabel">Supabase Postgres URL</label>
+          <div class="input-wrap">
+            <input type="password" id="pgUrlInput" class="has-icon" autocomplete="off" placeholder="postgresql://postgres.xxx:password@aws-0-..." required>
+            <button type="button" class="eye-btn" onclick="togglePgUrlVisibility()" aria-label="Toggle URL">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>
+            </button>
+          </div>
+        </div>
+        <button type="submit" class="submit-btn" id="pgSaveBtn" style="margin-top:4px">
+          <span id="pgSaveLabel" data-i18n="pgSaveBtn">Connect &amp; Save</span>
+        </button>
+      </form>
     </div>
   </main>
 
@@ -350,6 +365,10 @@
         signingUp: 'Creating account…',
         note: 'Public registration is disabled for cloud database.',
         pgNotConfigured: 'Supabase Postgres is not configured in .env on the server.',
+        pgSetupLabel: 'Supabase Postgres URL',
+        pgSaveBtn: 'Connect & Save',
+        pgSaving: 'Connecting…',
+        pgSaved: 'Connected to Supabase Postgres and saved to config.json.',
         needAccount: 'Need a local account?',
         haveAccount: 'Already have a local account?',
         signupLink: 'Sign Up',
@@ -373,6 +392,10 @@
         signingUp: 'در حال ساخت حساب…',
         note: 'ثبت‌نام عمومی برای دیتابیس ابری غیرفعال است.',
         pgNotConfigured: 'آدرس دیتابیس Supabase در فایل .env سرور تنظیم نشده است.',
+        pgSetupLabel: 'آدرس اتصال Supabase Postgres',
+        pgSaveBtn: 'اتصال و ذخیره',
+        pgSaving: 'در حال اتصال…',
+        pgSaved: 'اتصال به Supabase برقرار شد و در config.json ذخیره شد.',
         needAccount: 'حساب لوکال ندارید؟',
         haveAccount: 'قبلاً حساب ساخته‌اید؟',
         signupLink: 'ثبت‌نام',
@@ -405,6 +428,7 @@
         noteEl.style.display = 'block';
         noteEl.textContent = pgConnected ? t.note : t.pgNotConfigured;
       }
+      document.getElementById('pgSetupBox').style.display = (!isLocal && !pgConnected) ? 'block' : 'none';
 
       document.getElementById('submitLabel').textContent = authMode === 'signup' ? t.signup : t.signin;
       document.getElementById('switchPrompt').textContent = authMode === 'signup' ? t.haveAccount : t.needAccount;
@@ -467,6 +491,48 @@
       const inp = document.getElementById('password');
       inp.type = inp.type === 'password' ? 'text' : 'password';
     }
+
+    function togglePgUrlVisibility() {
+      const inp = document.getElementById('pgUrlInput');
+      inp.type = inp.type === 'password' ? 'text' : 'password';
+    }
+
+    document.getElementById('pgSetupBox').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const errBox = document.getElementById('errBox');
+      const okBox = document.getElementById('okBox');
+      const btn = document.getElementById('pgSaveBtn');
+      const span = document.getElementById('pgSaveLabel');
+      const t = i18n[lang] || i18n.en;
+      errBox.classList.remove('show');
+      okBox.classList.remove('show');
+      btn.disabled = true;
+      span.textContent = t.pgSaving;
+
+      try {
+        const res = await fetch('/api/config/postgres', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            database_url: document.getElementById('pgUrlInput').value.trim()
+          })
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          throw new Error(data.error || 'Connection failed');
+        }
+        pgConnected = true;
+        updateAuthUI();
+        okBox.textContent = t.pgSaved;
+        okBox.classList.add('show');
+      } catch (err) {
+        errBox.textContent = err.message;
+        errBox.classList.add('show');
+      } finally {
+        btn.disabled = false;
+        span.textContent = t.pgSaveBtn;
+      }
+    });
 
     applyPrefs();
     loadConfig();
