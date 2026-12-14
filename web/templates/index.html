@@ -1897,7 +1897,8 @@
       document.getElementById('taxNameLabel').textContent = 'Tag name';
       document.getElementById('taxName').value = item ? item.name : '';
       document.getElementById('taxDeleteBtn').style.display = item ? 'inline-flex' : 'none';
-      syncTaxColor(item ? item.color : '#64748b');
+      const autoTagColor = SWATCHES[state.tags.length % SWATCHES.length];
+      syncTaxColor(item ? item.color : autoTagColor);
       openModal('taxModal');
     }
     async function saveTaxonomy() {

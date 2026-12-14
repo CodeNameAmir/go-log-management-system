@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"hash/fnv"
 	"log/slog"
 	"net/http"
 	"strconv"
@@ -317,14 +318,20 @@ func (s *Server) mergeTagIDsAndNames(r *http.Request, userID string, tagIDs, tag
 	return out, nil
 }
 
+func tagColorForName(name string) string {
+	h := fnv.New32a()
+	_, _ = h.Write([]byte(strings.ToLower(strings.TrimSpace(name))))
+	return defaultTagPalette[int(h.Sum32())%len(defaultTagPalette)]
+}
+
 func (s *Server) resolveTagNames(r *http.Request, userID string, names []string) ([]string, error) {
 	out := make([]string, 0, len(names))
-	for i, raw := range names {
+	for _, raw := range names {
 		clean := strings.TrimPrefix(strings.TrimSpace(raw), "#")
 		if clean == "" {
 			continue
 		}
-		color := defaultTagPalette[i%len(defaultTagPalette)]
+		color := tagColorForName(clean)
 		tag, err := s.dbFor(r).GetOrCreateTagByName(r.Context(), userID, clean, color)
 		if err != nil {
 			return nil, err

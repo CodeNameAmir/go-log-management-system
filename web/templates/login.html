@@ -329,20 +329,26 @@
       </div>
       <p class="note" id="cloudNote" data-i18n="note">Public registration is disabled for cloud database.</p>
 
-      <form id="pgSetupBox" style="display:none;margin-top:16px;padding-top:14px;border-top:1px solid var(--border)">
-        <div class="field" style="margin-bottom:10px">
-          <label for="pgUrlInput" data-i18n="pgSetupLabel">Supabase Postgres URL</label>
-          <div class="input-wrap">
-            <input type="password" id="pgUrlInput" class="has-icon" autocomplete="off" placeholder="postgresql://postgres.xxx:password@aws-0-..." required>
-            <button type="button" class="eye-btn" onclick="togglePgUrlVisibility()" aria-label="Toggle URL">
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>
-            </button>
+      <details id="pgSetupDetails" style="display:none;margin-top:16px;padding-top:14px;border-top:1px solid var(--border)">
+        <summary style="cursor:pointer;font-size:0.8rem;font-weight:500;color:var(--text-muted);display:flex;align-items:center;justify-content:space-between;list-style:none;user-select:none">
+          <span data-i18n="pgDropdownTitle">Database connection settings</span>
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m6 9 6 6 6-6"/></svg>
+        </summary>
+        <form id="pgSetupBox" style="margin-top:12px">
+          <div class="field" style="margin-bottom:10px">
+            <label for="pgUrlInput" data-i18n="pgSetupLabel">Supabase Postgres URL</label>
+            <div class="input-wrap">
+              <input type="password" id="pgUrlInput" class="has-icon" autocomplete="off" placeholder="postgresql://postgres.xxx:password@aws-0-..." required>
+              <button type="button" class="eye-btn" onclick="togglePgUrlVisibility()" aria-label="Toggle URL">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>
+              </button>
+            </div>
           </div>
-        </div>
-        <button type="submit" class="submit-btn" id="pgSaveBtn" style="margin-top:4px">
-          <span id="pgSaveLabel" data-i18n="pgSaveBtn">Connect &amp; Save</span>
-        </button>
-      </form>
+          <button type="submit" class="submit-btn" id="pgSaveBtn" style="margin-top:4px">
+            <span id="pgSaveLabel" data-i18n="pgSaveBtn">Connect &amp; Save</span>
+          </button>
+        </form>
+      </details>
     </div>
   </main>
 
@@ -365,6 +371,7 @@
         signingUp: 'Creating account…',
         note: 'Public registration is disabled for cloud database.',
         pgNotConfigured: 'Supabase Postgres is not configured in .env on the server.',
+        pgDropdownTitle: 'Database connection settings',
         pgSetupLabel: 'Supabase Postgres URL',
         pgSaveBtn: 'Connect & Save',
         pgSaving: 'Connecting…',
@@ -392,6 +399,7 @@
         signingUp: 'در حال ساخت حساب…',
         note: 'ثبت‌نام عمومی برای دیتابیس ابری غیرفعال است.',
         pgNotConfigured: 'آدرس دیتابیس Supabase در فایل .env سرور تنظیم نشده است.',
+        pgDropdownTitle: 'تنظیمات اتصال دیتابیس',
         pgSetupLabel: 'آدرس اتصال Supabase Postgres',
         pgSaveBtn: 'اتصال و ذخیره',
         pgSaving: 'در حال اتصال…',
@@ -428,7 +436,13 @@
         noteEl.style.display = 'block';
         noteEl.textContent = pgConnected ? t.note : t.pgNotConfigured;
       }
-      document.getElementById('pgSetupBox').style.display = (!isLocal && !pgConnected) ? 'block' : 'none';
+      const pgDetails = document.getElementById('pgSetupDetails');
+      if (isLocal) {
+        pgDetails.style.display = 'none';
+      } else {
+        pgDetails.style.display = 'block';
+        pgDetails.open = !pgConnected;
+      }
 
       document.getElementById('submitLabel').textContent = authMode === 'signup' ? t.signup : t.signin;
       document.getElementById('switchPrompt').textContent = authMode === 'signup' ? t.haveAccount : t.needAccount;
