@@ -240,8 +240,64 @@
       white-space: nowrap;
     }
     .btn:hover { background: var(--surface-hover); border-color: var(--border-strong); }
+    .btn:disabled { opacity: 0.55; cursor: not-allowed; }
     .btn-primary { background: var(--primary); border-color: var(--primary); color: #fff; }
-    .btn-primary:hover { background: var(--primary-hover); border-color: var(--primary-hover); }
+    .btn-primary:hover:not(:disabled) { background: var(--primary-hover); border-color: var(--primary-hover); }
+    .spinner {
+      width: 13px;
+      height: 13px;
+      border: 2px solid rgba(255,255,255,0.35);
+      border-top-color: #fff;
+      border-radius: 50%;
+      animation: spin 0.7s linear infinite;
+      display: inline-block;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+
+    .settings-info-card {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 12px 14px;
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+      border-radius: 10px;
+      margin-bottom: 18px;
+    }
+    .settings-info-label { font-size: 0.75rem; color: var(--text-dim); margin-bottom: 3px; }
+    .settings-info-val { font-size: 0.88rem; font-weight: 600; color: var(--text); }
+    .lang-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 18px; }
+    .lang-btn {
+      padding: 9px 12px;
+      border-radius: 9px;
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+      color: var(--text-muted);
+      font-size: 0.84rem;
+      font-weight: 500;
+      font-family: inherit;
+      cursor: pointer;
+      transition: border-color 0.15s, color 0.15s, background 0.15s;
+    }
+    .lang-btn:hover { border-color: var(--border-strong); color: var(--text); }
+    .lang-btn.active { border-color: var(--primary); color: var(--text); background: rgba(59, 130, 246, 0.08); }
+    .theme-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-bottom: 18px; }
+    .theme-card {
+      padding: 10px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+      color: var(--text-muted);
+      text-align: start;
+      cursor: pointer;
+      font-family: inherit;
+      transition: border-color 0.15s, color 0.15s;
+    }
+    .theme-card:hover { border-color: var(--border-strong); color: var(--text); }
+    .theme-card.active { border-color: var(--primary); color: var(--text); }
+    .theme-swatch { height: 22px; border-radius: 6px; border: 1px solid var(--border-strong); margin-bottom: 8px; }
+    .theme-name { font-size: 0.8rem; font-weight: 500; }
+    .settings-divider { height: 1px; background: var(--border); margin: 18px 0; }
     .btn-danger { background: var(--danger-bg); border-color: rgba(239,68,68,0.35); color: var(--danger); }
     .btn-danger:hover { background: rgba(239,68,68,0.2); }
     .btn-sm { padding: 5px 10px; font-size: 0.78rem; }
@@ -1015,7 +1071,7 @@
       </div>
       <div class="modal-foot">
         <button class="btn" onclick="closeModal('logModal')">Cancel</button>
-        <button class="btn btn-primary" onclick="saveLog()">Save Log</button>
+        <button class="btn btn-primary" id="saveLogBtn" onclick="saveLog()">Save Log</button>
       </div>
     </div>
   </div>
@@ -1064,7 +1120,7 @@
         <button class="btn btn-danger" id="taxDeleteBtn" style="display:none" onclick="deleteTaxonomy()">Delete</button>
         <div style="display:flex;gap:8px;margin-inline-start:auto">
           <button class="btn" onclick="closeModal('taxModal')">Cancel</button>
-          <button class="btn btn-primary" onclick="saveTaxonomy()">Save</button>
+          <button class="btn btn-primary" id="saveTaxBtn" onclick="saveTaxonomy()">Save</button>
         </div>
       </div>
     </div>
@@ -1094,7 +1150,7 @@
       </div>
       <div class="modal-foot">
         <button class="btn" onclick="closeModal('importModal')">Close</button>
-        <button class="btn btn-primary" onclick="runImport()">Import Data</button>
+        <button class="btn btn-primary" id="importBtn" onclick="runImport()">Import Data</button>
       </div>
     </div>
   </div>
@@ -1108,23 +1164,70 @@
       </div>
       <div class="seg-tabs">
         <button class="seg-tab active" id="tabGenBtn" onclick="switchSettingsTab('gen')">General</button>
-        <button class="seg-tab" id="tabApiBtn" onclick="switchSettingsTab('api')">API &amp; Webhooks</button>
+        <button class="seg-tab" id="tabApiBtn" onclick="switchSettingsTab('api')">
+          <span style="display:inline-flex;align-items:center;gap:6px">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 16.98h-5.99c-1.1 0-1.95.94-2.48 1.9A4 4 0 0 1 2 17c.01-.7.2-1.4.57-2"/><path d="m6 17 3.13-5.78c.53-.97.1-2.18-.5-3.1a4 4 0 1 1 6.89-4.06"/><path d="m12 6 3.13 5.73C15.66 12.7 16.9 13 18 13a4 4 0 0 1 0 8"/></svg>
+            API &amp; Webhooks
+          </span>
+        </button>
       </div>
 
       <div id="settingsGenTab">
-        <div class="row-2" style="margin-bottom:18px">
-          <button class="btn" style="flex:1" onclick="toggleLang()">Language: <span id="setLangLabel">English</span></button>
-          <button class="btn" style="flex:1" onclick="toggleTheme()">Theme: <span id="setThemeLabel">Dark</span></button>
+        <div class="settings-info-card">
+          <div>
+            <div class="settings-info-label">Signed in as</div>
+            <div class="settings-info-val" id="setSignedInUser">user</div>
+          </div>
+          <div style="text-align:end">
+            <div class="settings-info-label">Storage</div>
+            <div class="settings-info-val mono" id="setStorageLabel" style="font-size:0.8rem">Supabase Postgres</div>
+          </div>
         </div>
+
+        <div class="field" style="margin-bottom:0">
+          <label>Language</label>
+          <div class="lang-grid">
+            <button type="button" class="lang-btn" id="langEnBtn" onclick="setLang('en')">English (LTR)</button>
+            <button type="button" class="lang-btn" id="langFaBtn" onclick="setLang('fa')">فارسی (RTL)</button>
+          </div>
+        </div>
+
+        <div class="field" style="margin-bottom:0">
+          <label>Appearance theme</label>
+          <div class="theme-grid">
+            <button type="button" class="theme-card" id="themeDarkBtn" onclick="setTheme('dark')">
+              <div class="theme-swatch" style="background:#0f1115"></div>
+              <div class="theme-name">Graphite</div>
+            </button>
+            <button type="button" class="theme-card" id="themeMidnightBtn" onclick="setTheme('midnight')">
+              <div class="theme-swatch" style="background:#0f172a"></div>
+              <div class="theme-name">Midnight</div>
+            </button>
+            <button type="button" class="theme-card" id="themeLightBtn" onclick="setTheme('light')">
+              <div class="theme-swatch" style="background:#f5f5f4"></div>
+              <div class="theme-name">Light</div>
+            </button>
+          </div>
+        </div>
+
+        <div class="settings-divider"></div>
+
+        <div style="font-size:0.86rem;font-weight:600;margin-bottom:12px">Change password</div>
         <div class="field">
-          <label>Current Password</label>
+          <label>Current password</label>
           <input type="password" id="curPass">
         </div>
-        <div class="field">
-          <label>New Password (min 6 chars)</label>
-          <input type="password" id="newPass">
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
+          <div class="field">
+            <label>New password</label>
+            <input type="password" id="newPass">
+          </div>
+          <div class="field">
+            <label>Confirm password</label>
+            <input type="password" id="confirmPass">
+          </div>
         </div>
-        <button class="btn btn-primary" onclick="changePassword()">Update Password</button>
+        <button class="btn" id="updatePassBtn" onclick="changePassword()">Update password</button>
       </div>
 
       <div id="settingsApiTab" style="display:none">
@@ -1133,7 +1236,7 @@
         </p>
         <div class="row-2" style="margin-bottom:14px">
           <input type="text" id="newTokenName" placeholder="e.g. Production Server" style="flex:1;background:var(--surface-2);border:1px solid var(--border);color:var(--text);padding:8px 11px;border-radius:8px;font-size:0.84rem">
-          <button class="btn btn-primary" onclick="generateToken()">Generate Token</button>
+          <button class="btn btn-primary" id="genTokenBtn" onclick="generateToken()">Generate Token</button>
         </div>
         <div id="createdTokenBox" style="display:none;background:rgba(16,185,129,0.1);border:1px solid rgba(16,185,129,0.35);padding:10px 12px;border-radius:8px;margin-bottom:14px;font-size:0.8rem">
           <div style="margin-bottom:6px;color:var(--success);font-weight:600">Copy your new token now (shown once):</div>
@@ -1187,20 +1290,45 @@
       document.documentElement.setAttribute('data-theme', theme);
       document.documentElement.setAttribute('lang', lang);
       document.documentElement.setAttribute('dir', lang === 'fa' ? 'rtl' : 'ltr');
-      document.getElementById('setLangLabel').textContent = lang === 'fa' ? 'فارسی' : 'English';
-      document.getElementById('setThemeLabel').textContent = theme.charAt(0).toUpperCase() + theme.slice(1);
+      const elEn = document.getElementById('langEnBtn');
+      const elFa = document.getElementById('langFaBtn');
+      if (elEn && elFa) {
+        elEn.classList.toggle('active', lang === 'en');
+        elFa.classList.toggle('active', lang === 'fa');
+      }
+      ['dark', 'midnight', 'light'].forEach(th => {
+        const b = document.getElementById('theme' + th.charAt(0).toUpperCase() + th.slice(1) + 'Btn');
+        if (b) b.classList.toggle('active', theme === th);
+      });
     }
-    function toggleLang() {
-      lang = lang === 'en' ? 'fa' : 'en';
+    function setLang(l) {
+      lang = l;
       localStorage.setItem('lb_lang', lang);
       applyPrefs();
     }
-    function toggleTheme() {
-      const order = ['dark', 'midnight', 'light'];
-      theme = order[(order.indexOf(theme) + 1) % order.length];
+    function setTheme(th) {
+      theme = th;
       localStorage.setItem('lb_theme', theme);
       applyPrefs();
       if (state.view === 'stats') loadStats();
+    }
+    function toggleLang() { setLang(lang === 'en' ? 'fa' : 'en'); }
+    function toggleTheme() {
+      const order = ['dark', 'midnight', 'light'];
+      setTheme(order[(order.indexOf(theme) + 1) % order.length]);
+    }
+
+    function setBtnLoading(id, loading, loadingText) {
+      const btn = document.getElementById(id);
+      if (!btn) return;
+      if (loading) {
+        if (!btn.dataset.origHtml) btn.dataset.origHtml = btn.innerHTML;
+        btn.disabled = true;
+        btn.innerHTML = `<span class="spinner"></span><span>${loadingText}</span>`;
+      } else {
+        btn.disabled = false;
+        if (btn.dataset.origHtml) btn.innerHTML = btn.dataset.origHtml;
+      }
     }
     function toggleSidebar() { document.getElementById('sidebar').classList.toggle('collapsed'); }
     function toggleMobileSidebar() { document.getElementById('sidebar').classList.toggle('mobile-open'); }
@@ -1649,20 +1777,27 @@
         tags: state.modalTags
       };
 
-      const saved = state.editingLogId
-        ? await api(`/api/logs/${state.editingLogId}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) })
-        : await api('/api/logs', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
+      setBtnLoading('saveLogBtn', true, 'Saving...');
+      try {
+        const saved = state.editingLogId
+          ? await api(`/api/logs/${state.editingLogId}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) })
+          : await api('/api/logs', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
 
-      const fileInput = document.getElementById('logAttachmentFile');
-      if (state.dialect !== 'postgres' && fileInput.files.length > 0) {
-        const fd = new FormData();
-        fd.append('file', fileInput.files[0]);
-        await api(`/api/logs/${saved.id}/attachments`, { method: 'POST', body: fd });
+        const fileInput = document.getElementById('logAttachmentFile');
+        if (state.dialect !== 'postgres' && fileInput.files.length > 0) {
+          const fd = new FormData();
+          fd.append('file', fileInput.files[0]);
+          await api(`/api/logs/${saved.id}/attachments`, { method: 'POST', body: fd });
+        }
+
+        closeModal('logModal');
+        toast(state.editingLogId ? 'Log updated' : 'Log created');
+        refreshSidebarAndData();
+      } catch (err) {
+        toast(err.message || 'Failed to save log');
+      } finally {
+        setBtnLoading('saveLogBtn', false);
       }
-
-      closeModal('logModal');
-      toast(state.editingLogId ? 'Log updated' : 'Log created');
-      refreshSidebarAndData();
     }
 
     async function removeAttachment(logId) {
@@ -1770,14 +1905,21 @@
       const color = document.getElementById('taxColorHex').value.trim() || '#3b82f6';
       if (!name) return toast('Name is required');
       const base = state.taxMode === 'category' ? '/api/categories' : '/api/tags';
-      if (state.taxEditId) {
-        await api(`${base}/${state.taxEditId}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name, color }) });
-      } else {
-        await api(base, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name, color }) });
+      setBtnLoading('saveTaxBtn', true, 'Saving...');
+      try {
+        if (state.taxEditId) {
+          await api(`${base}/${state.taxEditId}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name, color }) });
+        } else {
+          await api(base, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name, color }) });
+        }
+        closeModal('taxModal');
+        toast('Saved');
+        refreshSidebarAndData();
+      } catch (err) {
+        toast(err.message || 'Failed to save');
+      } finally {
+        setBtnLoading('saveTaxBtn', false);
       }
-      closeModal('taxModal');
-      toast('Saved');
-      refreshSidebarAndData();
     }
     async function deleteTaxonomy() {
       if (!state.taxEditId || !confirm('Delete this item?')) return;
@@ -1865,23 +2007,32 @@
       const fmt = document.getElementById('importFormat').value;
       const fileInp = document.getElementById('importFile');
       const raw = document.getElementById('importRaw').value.trim();
-      let res;
-      if (fileInp.files.length > 0) {
-        const fd = new FormData();
-        fd.append('file', fileInp.files[0]);
-        res = await api(`/api/import?format=${fmt}`, { method: 'POST', body: fd });
-      } else if (raw) {
-        res = await api(`/api/import?format=${fmt}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: raw });
-      } else {
-        return toast('Select a file or paste JSON');
+      if (fileInp.files.length === 0 && !raw) return toast('Select a file or paste JSON');
+      setBtnLoading('importBtn', true, 'Importing...');
+      try {
+        let res;
+        if (fileInp.files.length > 0) {
+          const fd = new FormData();
+          fd.append('file', fileInp.files[0]);
+          res = await api(`/api/import?format=${fmt}`, { method: 'POST', body: fd });
+        } else {
+          res = await api(`/api/import?format=${fmt}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: raw });
+        }
+        closeModal('importModal');
+        toast(`Imported ${res.imported} logs (${res.skipped} skipped)`);
+        refreshSidebarAndData();
+      } catch (err) {
+        toast(err.message || 'Import failed');
+      } finally {
+        setBtnLoading('importBtn', false);
       }
-      closeModal('importModal');
-      toast(`Imported ${res.imported} logs (${res.skipped} skipped)`);
-      refreshSidebarAndData();
     }
 
     /* Settings & API Tokens */
     function openSettingsModal() {
+      document.getElementById('setSignedInUser').textContent = document.getElementById('navUsername').textContent;
+      document.getElementById('setStorageLabel').textContent = document.getElementById('storageLabel').textContent;
+      applyPrefs();
       document.getElementById('createdTokenBox').style.display = 'none';
       document.getElementById('curlExample').textContent =
 `curl -X POST "${window.location.origin}/api/ingest" \\
@@ -1914,11 +2065,18 @@
     async function generateToken() {
       const name = document.getElementById('newTokenName').value.trim();
       if (!name) return toast('Enter a token name');
-      const res = await api('/api/tokens', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name }) });
-      document.getElementById('newTokenName').value = '';
-      document.getElementById('createdTokenVal').textContent = res.raw_token;
-      document.getElementById('createdTokenBox').style.display = 'block';
-      loadTokens();
+      setBtnLoading('genTokenBtn', true, 'Generating...');
+      try {
+        const res = await api('/api/tokens', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name }) });
+        document.getElementById('newTokenName').value = '';
+        document.getElementById('createdTokenVal').textContent = res.raw_token;
+        document.getElementById('createdTokenBox').style.display = 'block';
+        loadTokens();
+      } catch (err) {
+        toast(err.message || 'Failed to generate token');
+      } finally {
+        setBtnLoading('genTokenBtn', false);
+      }
     }
     async function revokeToken(id) {
       await api(`/api/tokens/${id}`, { method: 'DELETE' });
@@ -1928,10 +2086,21 @@
     async function changePassword() {
       const current_password = document.getElementById('curPass').value;
       const new_password = document.getElementById('newPass').value;
-      await api('/api/change-password', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ current_password, new_password }) });
-      document.getElementById('curPass').value = '';
-      document.getElementById('newPass').value = '';
-      toast('Password updated');
+      const confirm_password = document.getElementById('confirmPass').value;
+      if (!current_password || !new_password) return toast('Enter current and new password');
+      if (new_password !== confirm_password) return toast('Passwords do not match');
+      setBtnLoading('updatePassBtn', true, 'Updating...');
+      try {
+        await api('/api/change-password', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ current_password, new_password }) });
+        document.getElementById('curPass').value = '';
+        document.getElementById('newPass').value = '';
+        document.getElementById('confirmPass').value = '';
+        toast('Password updated');
+      } catch (err) {
+        toast(err.message || 'Failed to update password');
+      } finally {
+        setBtnLoading('updatePassBtn', false);
+      }
     }
     async function logout() {
       await api('/api/logout', { method: 'POST' });
