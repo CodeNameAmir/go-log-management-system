@@ -4,6 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Logbook — Structured Log Manager</title>
+  <link rel="icon" type="image/png" href="/static/logo.png">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Vazirmatn:wght@400;500;600;700&display=swap" rel="stylesheet">
@@ -273,7 +274,10 @@
 </head>
 <body>
   <header class="topbar">
-    <div class="brand" data-i18n="brand">Logbook</div>
+    <div class="brand" style="display:flex;align-items:center;gap:9px">
+      <img src="/static/logo.png" alt="Logbook" style="width:24px;height:24px;object-fit:contain">
+      <span data-i18n="brand">Logbook</span>
+    </div>
     <div class="topbar-actions">
       <button type="button" class="pill-btn" id="langBtn" onclick="toggleLang()">
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m5 8 6 6"/><path d="m4 14 6-6 2-3"/><path d="M2 5h12"/><path d="M7 2h1"/><path d="m22 22-5-10-5 10"/><path d="M14 18h6"/></svg>

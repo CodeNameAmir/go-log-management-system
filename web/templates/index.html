@@ -4,6 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Logbook — Structured Log Manager</title>
+  <link rel="icon" type="image/png" href="/static/logo.png">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Vazirmatn:wght@400;500;600;700&display=swap" rel="stylesheet">
@@ -812,11 +813,14 @@
   <!-- Sidebar -->
   <aside class="sidebar" id="sidebar">
     <div class="sidebar-header">
-      <div class="sb-hide">
-        <div class="brand-title" data-i18n="brand">Logbook</div>
-        <div class="brand-sub">
-          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/></svg>
-          <span id="storageLabel">Supabase Postgres</span>
+      <div class="sb-hide" style="display:flex;align-items:center;gap:10px;min-width:0">
+        <img src="/static/logo.png" alt="Logbook" style="width:26px;height:26px;object-fit:contain;flex-shrink:0">
+        <div style="min-width:0">
+          <div class="brand-title" data-i18n="brand">Logbook</div>
+          <div class="brand-sub">
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/></svg>
+            <span id="storageLabel">Supabase Postgres</span>
+          </div>
         </div>
       </div>
       <button class="icon-btn" onclick="toggleSidebar()" title="Toggle sidebar">
