@@ -930,6 +930,11 @@
           <span data-i18n="addLog">Add Log</span>
         </button>
 
+        <button class="btn" id="refreshBtn" onclick="manualRefresh()" title="Refresh logs">
+          <svg id="refreshIcon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/></svg>
+          <span class="hide-sm" data-i18n="refresh">Refresh</span>
+        </button>
+
         <div class="dropdown">
           <button class="btn" onclick="toggleMenu('userMenu')">
             <span id="navUsername">user</span>
@@ -959,10 +964,6 @@
           <button class="btn" id="pinnedFilterBtn" onclick="togglePinnedFilter()">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/></svg>
             <span data-i18n="pinned">Pinned</span>
-          </button>
-          <button class="btn" id="refreshBtn" onclick="manualRefresh()" title="Refresh logs">
-            <svg id="refreshIcon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/></svg>
-            <span data-i18n="refresh">Refresh</span>
           </button>
         </div>
 
@@ -1464,9 +1465,26 @@
       return data;
     }
 
+    function renderSkeletonRows() {
+      const tbody = document.getElementById('logsTbody');
+      document.getElementById('emptyState').classList.remove('show');
+      tbody.innerHTML = Array.from({ length: 4 }).map(() => `
+        <tr>
+          <td><div style="width:14px;height:14px;border-radius:4px;background:var(--surface-elevated)"></div></td>
+          <td></td>
+          <td><div style="width:72px;height:12px;border-radius:6px;background:var(--surface-elevated)"></div></td>
+          <td><div style="width:70%;height:12px;border-radius:6px;background:var(--surface-elevated)"></div></td>
+          <td><div style="width:60px;height:12px;border-radius:6px;background:var(--surface-elevated)"></div></td>
+          <td><div style="width:48px;height:12px;border-radius:6px;background:var(--surface-elevated)"></div></td>
+          <td></td>
+        </tr>
+      `).join('');
+    }
+
     async function init() {
       applyPrefs();
       renderSwatches();
+      renderSkeletonRows();
       try {
         const boot = await api('/api/bootstrap');
         state.dialect = boot.user.dialect || 'sqlite';
@@ -2328,16 +2346,67 @@
         document.getElementById('settingsImportRaw').value = '';
         const resBox = document.getElementById('settingsImportResult');
         if (resBox) {
-          const errs = (res.errors && res.errors.length)
-            ? `<ul style="margin:8px 0 0 16px;color:var(--danger);font-size:0.78rem">${res.errors.slice(0, 10).map(e => `<li>${esc(e)}</li>`).join('')}</ul>`
+          const imp = res.imported || 0;
+          const skip = res.skipped || 0;
+          const fail = res.failed || 0;
+          const tot = res.total || (imp + skip + fail);
+          const cats = res.categories || [];
+          const tags = res.tags || [];
+          const prev = res.preview || [];
+          const bannerOk = imp > 0;
+          const bannerColor = bannerOk ? 'var(--success)' : (fail > 0 ? 'var(--danger)' : 'var(--amber)');
+          const bannerBg = bannerOk ? 'rgba(34,197,94,0.1)' : (fail > 0 ? 'var(--danger-bg)' : 'rgba(234,179,8,0.1)');
+          const bannerBorder = bannerOk ? 'rgba(34,197,94,0.35)' : (fail > 0 ? 'rgba(239,68,68,0.35)' : 'rgba(234,179,8,0.35)');
+          const bannerText = imp === 1 ? '1 log added successfully' : `${imp} logs added successfully`;
+
+          const catsHtml = cats.length
+            ? `<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:12px;font-size:0.78rem;color:var(--text-dim)"><span>Categories:</span>${cats.map(c => `<span style="background:var(--surface-elevated);border:1px solid var(--border);color:var(--text);padding:2px 8px;border-radius:6px">${esc(c)}</span>`).join('')}</div>`
             : '';
+          const tagsHtml = tags.length
+            ? `<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:8px;font-size:0.78rem;color:var(--text-dim)"><span>Tags:</span>${tags.map(t => `<span class="mono" style="background:var(--surface-elevated);border:1px solid var(--border);color:var(--text-muted);padding:2px 8px;border-radius:6px">#${esc(t)}</span>`).join('')}</div>`
+            : '';
+          const prevHtml = prev.length
+            ? `<div style="margin-top:14px"><div style="font-size:0.78rem;color:var(--text-dim);margin-bottom:8px">Records preview (${prev.length})</div><div style="display:flex;flex-direction:column;gap:8px">${prev.map(l => `
+                <div style="background:var(--surface-2);border:1px solid var(--border);border-radius:8px;padding:10px 12px">
+                  <div class="mono" dir="auto" style="font-size:0.8rem;color:var(--text);word-break:break-word;white-space:pre-wrap">${esc(l.message)}</div>
+                  <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:8px">
+                    ${l.category_name ? `<span style="background:var(--surface-elevated);border:1px solid var(--border);color:var(--text-muted);padding:2px 8px;border-radius:5px;font-size:0.72rem">${esc(l.category_name)}</span>` : ''}
+                    ${(l.tags || []).map(tg => `<span class="mono" style="font-size:0.73rem;color:var(--text-dim)">#${esc(tg.name)}</span>`).join('')}
+                  </div>
+                </div>
+              `).join('')}</div></div>`
+            : '';
+          const errs = (res.errors && res.errors.length)
+            ? `<ul style="margin:10px 0 0 16px;color:var(--danger);font-size:0.78rem">${res.errors.slice(0, 10).map(e => `<li>${esc(e)}</li>`).join('')}</ul>`
+            : '';
+
           resBox.style.display = 'block';
           resBox.innerHTML = `
-            <div style="display:flex;gap:14px;flex-wrap:wrap;font-weight:600">
-              <span style="color:var(--success)">Imported: ${res.imported || 0}</span>
-              <span style="color:var(--text-muted)">Skipped: ${res.skipped || 0}</span>
-              <span style="color:${(res.failed || 0) > 0 ? 'var(--danger)' : 'var(--text-muted)'}">Failed: ${res.failed || 0}</span>
+            <div style="display:flex;align-items:center;gap:8px;padding:10px 12px;border-radius:8px;background:${bannerBg};border:1px solid ${bannerBorder};color:${bannerColor};font-weight:600;font-size:0.84rem;margin-bottom:12px">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/></svg>
+              <span>${bannerText}</span>
             </div>
+            <div style="display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px">
+              <div style="background:var(--surface-2);border:1px solid var(--border);border-radius:8px;padding:10px 12px">
+                <div style="font-size:0.72rem;color:var(--text-dim)">Total</div>
+                <div class="mono" style="font-size:1.05rem;font-weight:700;margin-top:4px">${tot}</div>
+              </div>
+              <div style="background:var(--surface-2);border:1px solid var(--border);border-radius:8px;padding:10px 12px">
+                <div style="font-size:0.72rem;color:var(--text-dim)">Imported</div>
+                <div class="mono" style="font-size:1.05rem;font-weight:700;margin-top:4px;color:var(--success)">${imp}</div>
+              </div>
+              <div style="background:var(--surface-2);border:1px solid var(--border);border-radius:8px;padding:10px 12px">
+                <div style="font-size:0.72rem;color:var(--text-dim)">Skipped (duplicates)</div>
+                <div class="mono" style="font-size:1.05rem;font-weight:700;margin-top:4px;color:var(--amber)">${skip}</div>
+              </div>
+              <div style="background:var(--surface-2);border:1px solid var(--border);border-radius:8px;padding:10px 12px">
+                <div style="font-size:0.72rem;color:var(--text-dim)">Failed</div>
+                <div class="mono" style="font-size:1.05rem;font-weight:700;margin-top:4px;color:var(--danger)">${fail}</div>
+              </div>
+            </div>
+            ${catsHtml}
+            ${tagsHtml}
+            ${prevHtml}
             ${errs}
           `;
         }

@@ -34,16 +34,20 @@ type Server struct {
 	dbLocal      database.Storer
 	mu           sync.RWMutex
 	dbRemote     database.Storer
+	pgDSN        string
+	pgStatus     string // "unconfigured" | "connecting" | "connected" | "error"
+	pgError      string
 	sessMu       sync.RWMutex
 	sessionCache map[string]cachedSession
 }
 
 // Config holds tunables for the HTTP server.
 type Config struct {
-	UploadDir  string
-	ConfigPath string
-	MaxUpload  int64 // bytes
-	WebFS      fs.FS
+	UploadDir   string
+	ConfigPath  string
+	PostgresDSN string
+	MaxUpload   int64 // bytes
+	WebFS       fs.FS
 }
 
 // NewServer constructs a Server with all routes registered.
@@ -58,6 +62,13 @@ func NewServer(dbLocal, dbRemote database.Storer, broker *Broker, cfg Config) *S
 		cfg.ConfigPath = "config.json"
 	}
 
+	pgStatus := "unconfigured"
+	if dbRemote != nil {
+		pgStatus = "connected"
+	} else if strings.TrimSpace(cfg.PostgresDSN) != "" {
+		pgStatus = "connecting"
+	}
+
 	s := &Server{
 		mux:          http.NewServeMux(),
 		broker:       broker,
@@ -67,6 +78,8 @@ func NewServer(dbLocal, dbRemote database.Storer, broker *Broker, cfg Config) *S
 		maxUpload:    cfg.MaxUpload,
 		dbLocal:      dbLocal,
 		dbRemote:     dbRemote,
+		pgDSN:        strings.TrimSpace(cfg.PostgresDSN),
+		pgStatus:     pgStatus,
 		sessionCache: make(map[string]cachedSession),
 	}
 
@@ -94,6 +107,7 @@ func (s *Server) routes() {
 	// Public config
 	s.mux.HandleFunc("GET /api/config", s.handleConfig)
 	s.mux.HandleFunc("POST /api/config/postgres", s.handleConfigurePostgres)
+	s.mux.HandleFunc("POST /api/config/postgres/retry", s.handleRetryPostgres)
 	s.mux.HandleFunc("GET /login", s.handleLoginPage)
 
 	// Webhook log ingestion via API token
@@ -177,7 +191,57 @@ func (s *Server) setRemoteDB(db database.Storer) {
 		_ = s.dbRemote.Close()
 	}
 	s.dbRemote = db
+	if db != nil {
+		s.pgStatus = "connected"
+		s.pgError = ""
+	}
 	s.mu.Unlock()
+}
+
+// SetRemoteDB attaches a connected PostgreSQL store to the running server.
+func (s *Server) SetRemoteDB(db database.Storer) {
+	s.setRemoteDB(db)
+}
+
+// SetRemoteStatus updates the background PostgreSQL connection status.
+func (s *Server) SetRemoteStatus(status, errMsg string) {
+	s.mu.Lock()
+	s.pgStatus = status
+	s.pgError = errMsg
+	s.mu.Unlock()
+}
+
+func (s *Server) handleRetryPostgres(w http.ResponseWriter, r *http.Request) {
+	s.mu.RLock()
+	dsn := s.pgDSN
+	if dsn == "" && s.dbRemote != nil {
+		s.mu.RUnlock()
+		writeJSON(w, http.StatusOK, map[string]any{"postgres_connected": true, "postgres_status": "connected"})
+		return
+	}
+	s.mu.RUnlock()
+
+	if dsn == "" {
+		writeError(w, http.StatusBadRequest, "PostgreSQL URL is not configured")
+		return
+	}
+
+	s.SetRemoteStatus("connecting", "")
+	pgDB, err := database.Open(dsn)
+	if err != nil {
+		s.SetRemoteStatus("error", err.Error())
+		writeJSON(w, http.StatusServiceUnavailable, map[string]any{
+			"postgres_connected": false,
+			"postgres_status":    "error",
+			"postgres_error":     err.Error(),
+		})
+		return
+	}
+	s.setRemoteDB(pgDB)
+	writeJSON(w, http.StatusOK, map[string]any{
+		"postgres_connected": true,
+		"postgres_status":    "connected",
+	})
 }
 
 func (s *Server) handleLoginPage(w http.ResponseWriter, r *http.Request) {
@@ -277,6 +341,8 @@ func (s *Server) handleBootstrap(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
 	s.mu.RLock()
 	pgReady := s.dbRemote != nil
+	pgStatus := s.pgStatus
+	pgErr := s.pgError
 	s.mu.RUnlock()
 
 	active := s.dbFor(r)
@@ -288,6 +354,8 @@ func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
 		"dialect":              active.Dialect(),
 		"storage_label":        label,
 		"postgres_connected":   pgReady,
+		"postgres_status":      pgStatus,
+		"postgres_error":       pgErr,
 		"local_signup_enabled": true,
 		"cloud_signup_enabled": false,
 	})
