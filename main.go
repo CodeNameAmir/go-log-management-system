@@ -140,19 +140,18 @@ func main() {
 	defer dbLocal.Close()
 	printSuccess("Local Database: Connected (%s)", resolvedDBPath)
 
-	var dbRemote database.Storer
-	if pgDSN := strings.TrimSpace(*pgURL); pgDSN != "" {
-		pgDB, err := database.Open(pgDSN)
-		if err != nil {
-			printWarn("PostgreSQL connection failed (%v). Local SQLite remains available.", err)
-		} else {
-			defer pgDB.Close()
-			dbRemote = pgDB
-			printSuccess("Shared Database: Connected (PostgreSQL)")
-		}
-	}
+	pgDSN := strings.TrimSpace(*pgURL)
 
 	if *addUser != "" {
+		var target database.Storer = dbLocal
+		if pgDSN != "" {
+			if pgDB, err := database.Open(pgDSN); err == nil {
+				defer pgDB.Close()
+				target = pgDB
+			} else {
+				printWarn("PostgreSQL connection failed (%v). Creating user in Local SQLite.", err)
+			}
+		}
 		parts := strings.SplitN(*addUser, ":", 2)
 		if len(parts) != 2 || strings.TrimSpace(parts[0]) == "" || len(parts[1]) < 6 {
 			printError("Usage: --add-user username:password (password min 6 chars)")
@@ -162,10 +161,6 @@ func main() {
 		if err != nil {
 			printError("Password hash failed: %v", err)
 			os.Exit(1)
-		}
-		target := database.Storer(dbLocal)
-		if dbRemote != nil {
-			target = dbRemote
 		}
 		u, err := target.CreateUser(context.Background(), strings.TrimSpace(parts[0]), string(hash))
 		if err != nil {
@@ -186,12 +181,27 @@ func main() {
 		os.Exit(1)
 	}
 
-	srv := api.NewServer(dbLocal, dbRemote, broker, api.Config{
-		UploadDir:  resolvedUploadDir,
-		ConfigPath: configPath,
-		MaxUpload:  *maxUpload,
-		WebFS:      web,
+	srv := api.NewServer(dbLocal, nil, broker, api.Config{
+		UploadDir:   resolvedUploadDir,
+		ConfigPath:  configPath,
+		PostgresDSN: pgDSN,
+		MaxUpload:   *maxUpload,
+		WebFS:       web,
 	})
+
+	if pgDSN != "" {
+		printInfo("Shared Database: Connecting to PostgreSQL in background...")
+		go func() {
+			pgDB, err := database.Open(pgDSN)
+			if err != nil {
+				printWarn("PostgreSQL connection failed (%v). Local SQLite remains available.", err)
+				srv.SetRemoteStatus("error", err.Error())
+				return
+			}
+			srv.SetRemoteDB(pgDB)
+			printSuccess("Shared Database: Connected (PostgreSQL)")
+		}()
+	}
 
 	httpSrv := &http.Server{
 		Addr:              *addr,

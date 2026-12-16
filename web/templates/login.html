@@ -215,6 +215,7 @@
       margin-bottom: 16px;
     }
     .error-box.show { display: block; }
+    @keyframes spin { to { transform: rotate(360deg); } }
 
     .submit-btn {
       width: 100%;
@@ -337,6 +338,11 @@
       <div class="db-tabs">
         <button type="button" class="db-tab active" id="tabPg" onclick="setDbType('postgres')" data-i18n="dbPostgres">Supabase Postgres</button>
         <button type="button" class="db-tab" id="tabLocal" onclick="setDbType('local')" data-i18n="dbLocal">Local SQLite</button>
+      </div>
+
+      <div id="pgStatusBanner" style="display:none;margin-bottom:14px;padding:9px 12px;border-radius:8px;font-size:0.8rem;border:1px solid var(--border);background:var(--surface-2);align-items:center;justify-content:space-between;gap:8px">
+        <span id="pgStatusText" style="display:flex;align-items:center;gap:8px;color:var(--text-muted)"></span>
+        <button type="button" id="pgRetryBtn" onclick="retryPostgres()" style="display:none;background:var(--primary);color:#fff;border:none;border-radius:6px;padding:4px 10px;font-size:0.76rem;font-weight:600;cursor:pointer;font-family:inherit;flex-shrink:0">Retry</button>
       </div>
 
       <div class="error-box" id="errBox"></div>
@@ -465,6 +471,9 @@
     let dbType = localStorage.getItem('lb_db_type') || 'postgres';
     let authMode = 'signin'; // signin | signup
     let pgConnected = false;
+    let pgStatus = 'unconfigured';
+    let pgError = '';
+    let pgPollTimer = null;
 
     function updateAuthUI() {
       const t = i18n[lang] || i18n.en;
@@ -477,14 +486,33 @@
         noteEl.style.display = 'none';
       } else {
         noteEl.style.display = 'block';
-        noteEl.textContent = pgConnected ? t.note : t.pgNotConfigured;
+        noteEl.textContent = (pgConnected || pgStatus === 'connecting') ? t.note : t.pgNotConfigured;
       }
+
+      const banner = document.getElementById('pgStatusBanner');
+      const statusTxt = document.getElementById('pgStatusText');
+      const retryBtn = document.getElementById('pgRetryBtn');
+      if (isLocal || pgStatus === 'connected' || pgStatus === 'unconfigured') {
+        banner.style.display = 'none';
+      } else if (pgStatus === 'connecting') {
+        banner.style.display = 'flex';
+        banner.style.borderColor = 'rgba(59,130,246,0.35)';
+        statusTxt.innerHTML = `<span style="width:12px;height:12px;border:2px solid rgba(59,130,246,0.3);border-top-color:#3b82f6;border-radius:50%;display:inline-block;animation:spin 0.7s linear infinite"></span><span>${lang === 'fa' ? 'در حال اتصال به Supabase Postgres…' : 'Connecting to Supabase Postgres…'}</span>`;
+        retryBtn.style.display = 'none';
+      } else if (pgStatus === 'error') {
+        banner.style.display = 'flex';
+        banner.style.borderColor = 'rgba(239,68,68,0.35)';
+        statusTxt.innerHTML = `<span style="color:var(--danger)">${lang === 'fa' ? 'اتصال به Supabase برقرار نشد' : 'Supabase connection failed'}</span>`;
+        retryBtn.textContent = lang === 'fa' ? 'تلاش مجدد' : 'Retry';
+        retryBtn.style.display = 'inline-block';
+      }
+
       const pgDetails = document.getElementById('pgSetupDetails');
       if (isLocal) {
         pgDetails.style.display = 'none';
       } else {
         pgDetails.style.display = 'block';
-        pgDetails.open = !pgConnected;
+        pgDetails.open = (!pgConnected && pgStatus === 'unconfigured');
       }
 
       document.getElementById('submitLabel').textContent = authMode === 'signup' ? t.signup : t.signin;
@@ -515,8 +543,29 @@
         const res = await fetch('/api/config');
         const cfg = await res.json();
         pgConnected = !!cfg.postgres_connected;
+        pgStatus = cfg.postgres_status || (pgConnected ? 'connected' : 'unconfigured');
+        pgError = cfg.postgres_error || '';
       } catch {}
       setDbType(dbType);
+      clearTimeout(pgPollTimer);
+      if (pgStatus === 'connecting') {
+        pgPollTimer = setTimeout(loadConfig, 1500);
+      }
+    }
+
+    async function retryPostgres() {
+      pgStatus = 'connecting';
+      updateAuthUI();
+      try {
+        const res = await fetch('/api/config/postgres/retry', { method: 'POST' });
+        const data = await res.json().catch(() => ({}));
+        pgConnected = !!data.postgres_connected;
+        pgStatus = data.postgres_status || (pgConnected ? 'connected' : 'error');
+        pgError = data.postgres_error || '';
+      } catch {
+        pgStatus = 'error';
+      }
+      updateAuthUI();
     }
 
     function applyPrefs() {
