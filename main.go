@@ -15,6 +15,7 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
@@ -59,7 +60,8 @@ var noColor bool
 var quitChan = make(chan os.Signal, 1)
 
 func main() {
-	loadDotEnv(".env")
+	baseDir := resolveBaseDir()
+	loadDotEnv(filepath.Join(baseDir, ".env"))
 
 	addr := flag.String("addr", ":8080", "HTTP listen address")
 	pgURL := flag.String("db-url", os.Getenv("DATABASE_URL"), "PostgreSQL connection URL (postgres://...)")
@@ -80,13 +82,15 @@ func main() {
 	serverAddr = *addr
 	noColor = *noColorFlag
 
+	configPath := filepath.Join(baseDir, "config.json")
+
 	// Load optional configuration from config.json
 	var fileCfg struct {
 		DatabaseURL string `json:"database_url"`
 		TursoURL    string `json:"turso_url"`
 		TursoToken  string `json:"turso_token"`
 	}
-	if cfgFile, err := os.ReadFile("config.json"); err == nil {
+	if cfgFile, err := os.ReadFile(configPath); err == nil {
 		_ = json.Unmarshal(cfgFile, &fileCfg)
 	}
 
@@ -119,8 +123,14 @@ func main() {
 
 	api.SetColorEnabled(isTerminalColorSupported())
 
-	localDSN := buildDSN(*dbPath, *dbToken)
-	printBanner(*addr, *dbPath, "")
+	resolvedDBPath := *dbPath
+	if !strings.HasPrefix(resolvedDBPath, "libsql://") && !strings.HasPrefix(resolvedDBPath, "libsqls://") && !strings.HasPrefix(resolvedDBPath, "file:") {
+		resolvedDBPath = resolvePath(baseDir, resolvedDBPath)
+	}
+	resolvedUploadDir := resolvePath(baseDir, *uploadDir)
+
+	localDSN := buildDSN(resolvedDBPath, *dbToken)
+	printBanner(*addr, resolvedDBPath, "")
 
 	dbLocal, err := database.Open(localDSN)
 	if err != nil {
@@ -128,7 +138,7 @@ func main() {
 		os.Exit(1)
 	}
 	defer dbLocal.Close()
-	printSuccess("Local Database: Connected (%s)", *dbPath)
+	printSuccess("Local Database: Connected (%s)", resolvedDBPath)
 
 	var dbRemote database.Storer
 	if pgDSN := strings.TrimSpace(*pgURL); pgDSN != "" {
@@ -177,9 +187,10 @@ func main() {
 	}
 
 	srv := api.NewServer(dbLocal, dbRemote, broker, api.Config{
-		UploadDir: *uploadDir,
-		MaxUpload: *maxUpload,
-		WebFS:     web,
+		UploadDir:  resolvedUploadDir,
+		ConfigPath: configPath,
+		MaxUpload:  *maxUpload,
+		WebFS:      web,
 	})
 
 	httpSrv := &http.Server{
@@ -252,6 +263,32 @@ func onReady() {
 // onExit is called when the tray exits.
 func onExit() {
 	// No additional cleanup needed; main will handle server shutdown.
+}
+
+// resolveBaseDir returns the directory containing the running binary,
+// falling back to the current working directory when invoked via `go run`.
+func resolveBaseDir() string {
+	exe, err := os.Executable()
+	if err == nil {
+		if resolved, err2 := filepath.EvalSymlinks(exe); err2 == nil {
+			exe = resolved
+		}
+		dir := filepath.Dir(exe)
+		if !strings.Contains(dir, "go-build") && !strings.HasPrefix(dir, os.TempDir()) {
+			return dir
+		}
+	}
+	if wd, err := os.Getwd(); err == nil {
+		return wd
+	}
+	return "."
+}
+
+func resolvePath(baseDir, p string) string {
+	if p == "" || filepath.IsAbs(p) {
+		return p
+	}
+	return filepath.Join(baseDir, p)
 }
 
 // loadDotEnv reads KEY=VALUE pairs from path (if present) into os.Setenv

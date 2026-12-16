@@ -929,23 +929,6 @@
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M12 5v14"/><path d="M5 12h14"/></svg>
           <span data-i18n="addLog">Add Log</span>
         </button>
-        <button class="btn hide-sm" onclick="openCategoryModal()">
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.93a2 2 0 0 1-1.66-.9l-.82-1.2A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13c0 1.1.9 2 2 2Z"/></svg>
-          <span data-i18n="category">Category</span>
-        </button>
-
-        <div class="dropdown">
-          <button class="btn" onclick="toggleMenu('dataMenu')">
-            <span data-i18n="data">Data</span>
-            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m6 9 6 6 6-6"/></svg>
-          </button>
-          <div class="dropdown-menu" id="dataMenu">
-            <button class="dd-item" onclick="exportLogs('json'); closeMenus()">Export JSON</button>
-            <button class="dd-item" onclick="exportLogs('csv'); closeMenus()">Export CSV</button>
-            <div class="dd-sep"></div>
-            <button class="dd-item" onclick="openImportModal(); closeMenus()">Import Logs</button>
-          </div>
-        </div>
 
         <div class="dropdown">
           <button class="btn" onclick="toggleMenu('userMenu')">
@@ -953,7 +936,7 @@
             <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m6 9 6 6 6-6"/></svg>
           </button>
           <div class="dropdown-menu" id="userMenu">
-            <button class="dd-item" onclick="openSettingsModal(); closeMenus()" data-i18n="settingsWebhooks">Settings &amp; Webhooks</button>
+            <button class="dd-item" onclick="openSettingsModal(); closeMenus()" data-i18n="settings">Settings</button>
             <div class="dd-sep"></div>
             <button class="dd-item danger" onclick="logout()" data-i18n="signOut">Sign Out</button>
           </div>
@@ -977,13 +960,32 @@
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/></svg>
             <span data-i18n="pinned">Pinned</span>
           </button>
+          <button class="btn" id="refreshBtn" onclick="manualRefresh()" title="Refresh logs">
+            <svg id="refreshIcon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/></svg>
+            <span data-i18n="refresh">Refresh</span>
+          </button>
         </div>
 
-        <div class="bulk-bar" id="bulkBar">
-          <span id="bulkCount">0 selected</span>
-          <div style="display:flex;gap:8px">
+        <div class="bulk-bar" id="bulkBar" style="flex-wrap:wrap;gap:10px">
+          <div style="display:flex;align-items:center;gap:10px">
+            <span class="mono" style="font-weight:600" id="bulkCount">0 selected</span>
             <button class="btn btn-sm" onclick="clearSelection()">Clear</button>
-            <button class="btn btn-sm btn-danger" onclick="bulkDelete()">Delete Selected</button>
+          </div>
+          <div style="display:flex;flex-wrap:wrap;align-items:center;gap:6px">
+            <button class="btn btn-sm" onclick="runBulkAction('pin')">Pin</button>
+            <button class="btn btn-sm" onclick="runBulkAction('unpin')">Unpin</button>
+            <select class="filter-select" id="bulkCatSel" style="padding:4px 8px;font-size:0.78rem" onchange="onBulkCategoryChange(this)">
+              <option value="">Move category…</option>
+              <option value="__none__">Uncategorized</option>
+            </select>
+            <form style="display:inline-flex;gap:4px" onsubmit="event.preventDefault(); onBulkAddTag()">
+              <input type="text" id="bulkTagInput" placeholder="+ tag" style="width:92px;background:var(--surface-2);border:1px solid var(--border);color:var(--text);padding:4px 8px;border-radius:7px;font-size:0.78rem">
+              <button class="btn btn-sm" type="submit">Add tag</button>
+            </form>
+            <button class="btn btn-sm" id="bulkCopyJsonBtn" onclick="copySelectedJSON()">Copy JSON</button>
+            <button class="btn btn-sm" onclick="exportSelectedJSON()">Export JSON</button>
+            <button class="btn btn-sm" onclick="exportSelectedCSV()">Export CSV</button>
+            <button class="btn btn-sm btn-danger" onclick="bulkDelete()">Delete</button>
           </div>
         </div>
 
@@ -1141,7 +1143,7 @@
   </div>
 
   <!-- Category / Tag Modal -->
-  <div class="modal-backdrop" id="taxModal">
+  <div class="modal-backdrop" id="taxModal" style="z-index:110">
     <div class="modal" style="max-width:420px">
       <div class="modal-head">
         <h2 id="taxModalTitle">New Category</h2>
@@ -1200,19 +1202,16 @@
 
   <!-- Workspace Settings Modal -->
   <div class="modal-backdrop" id="settingsModal">
-    <div class="modal" style="max-width:560px">
+    <div class="modal" style="max-width:640px">
       <div class="modal-head">
         <h2>Workspace Settings</h2>
         <button class="icon-btn" onclick="closeModal('settingsModal')">&times;</button>
       </div>
-      <div class="seg-tabs">
+      <div class="seg-tabs" style="grid-template-columns:repeat(4,minmax(0,1fr))">
         <button class="seg-tab active" id="tabGenBtn" onclick="switchSettingsTab('gen')">General</button>
-        <button class="seg-tab" id="tabApiBtn" onclick="switchSettingsTab('api')">
-          <span style="display:inline-flex;align-items:center;gap:6px">
-            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 16.98h-5.99c-1.1 0-1.95.94-2.48 1.9A4 4 0 0 1 2 17c.01-.7.2-1.4.57-2"/><path d="m6 17 3.13-5.78c.53-.97.1-2.18-.5-3.1a4 4 0 1 1 6.89-4.06"/><path d="m12 6 3.13 5.73C15.66 12.7 16.9 13 18 13a4 4 0 0 1 0 8"/></svg>
-            API &amp; Webhooks
-          </span>
-        </button>
+        <button class="seg-tab" id="tabTaxBtn" onclick="switchSettingsTab('tax')">Categories &amp; Tags</button>
+        <button class="seg-tab" id="tabDataBtn" onclick="switchSettingsTab('data')">Import &amp; Export</button>
+        <button class="seg-tab" id="tabApiBtn" onclick="switchSettingsTab('api')">API &amp; Webhooks</button>
       </div>
 
       <div id="settingsGenTab">
@@ -1273,6 +1272,47 @@
         <button class="btn" id="updatePassBtn" onclick="changePassword()">Update password</button>
       </div>
 
+      <div id="settingsTaxTab" style="display:none">
+        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px">
+          <span style="font-size:0.86rem;font-weight:600">Categories</span>
+          <button class="btn btn-sm btn-primary" onclick="openCategoryModal()">+ New Category</button>
+        </div>
+        <div id="settingsCatList" style="margin-bottom:18px;border:1px solid var(--border);border-radius:10px;overflow:hidden"></div>
+
+        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px">
+          <span style="font-size:0.86rem;font-weight:600">Tags</span>
+          <button class="btn btn-sm btn-primary" onclick="openTagModal()">+ New Tag</button>
+        </div>
+        <div id="settingsTagList" style="border:1px solid var(--border);border-radius:10px;overflow:hidden"></div>
+      </div>
+
+      <div id="settingsDataTab" style="display:none">
+        <div style="font-size:0.86rem;font-weight:600;margin-bottom:8px">Export Logs</div>
+        <div class="row-2" style="margin-bottom:18px">
+          <button class="btn" style="flex:1" onclick="exportLogs('json')">Export All (JSON)</button>
+          <button class="btn" style="flex:1" onclick="exportLogs('csv')">Export All (CSV)</button>
+        </div>
+        <div class="settings-divider"></div>
+        <div style="font-size:0.86rem;font-weight:600;margin-bottom:10px">Import Logs</div>
+        <div class="field">
+          <label>Format</label>
+          <select id="settingsImportFormat">
+            <option value="json">JSON</option>
+            <option value="csv">CSV</option>
+          </select>
+        </div>
+        <div class="field">
+          <label>Select file (.json or .csv)</label>
+          <input type="file" id="settingsImportFile" accept=".json,.csv" style="font-size:0.82rem;color:var(--text-muted)">
+        </div>
+        <div class="field">
+          <label>Or paste raw JSON</label>
+          <textarea id="settingsImportRaw" placeholder='[{"message":"Deployed v1.0","category":"Deployment","tags":["prod"]}]'></textarea>
+        </div>
+        <button class="btn btn-primary" id="settingsImportBtn" onclick="runSettingsImport()">Import Data</button>
+        <div id="settingsImportResult" style="display:none;margin-top:14px;padding:12px 14px;border-radius:10px;border:1px solid var(--border);background:var(--surface-2);font-size:0.83rem"></div>
+      </div>
+
       <div id="settingsApiTab" style="display:none">
         <p style="font-size:0.82rem;color:var(--text-muted);margin-bottom:12px">
           Send logs automatically from scripts, CI/CD, or external servers using an API token.
@@ -1296,6 +1336,21 @@
           <button class="btn btn-sm" onclick="copyText(document.getElementById('curlExample').textContent)">Copy text</button>
         </div>
         <div class="code-box mono" id="curlExample"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- In-app Confirm Modal -->
+  <div class="modal-backdrop" id="confirmModal" style="z-index:120">
+    <div class="modal" style="max-width:400px">
+      <div class="modal-head">
+        <h2 id="confirmTitle">Confirm</h2>
+        <button class="icon-btn" onclick="resolveConfirm(false)">&times;</button>
+      </div>
+      <p id="confirmMessage" style="font-size:0.88rem;color:var(--text-muted);line-height:1.55"></p>
+      <div class="modal-foot">
+        <button class="btn" onclick="resolveConfirm(false)">Cancel</button>
+        <button class="btn btn-danger" id="confirmOkBtn" onclick="resolveConfirm(true)">Delete</button>
       </div>
     </div>
   </div>
@@ -1482,11 +1537,29 @@
         `).join('');
       }
 
+      const bulkCat = document.getElementById('bulkCatSel');
+      if (bulkCat) {
+        bulkCat.innerHTML = '<option value="">Move category…</option><option value="__none__">Uncategorized</option>';
+      }
       state.categories.forEach(c => {
         sel.insertAdjacentHTML('beforeend', `<option value="${c.id}">${esc(c.name)}</option>`);
         logSel.insertAdjacentHTML('beforeend', `<option value="${c.id}">${esc(c.name)}</option>`);
+        if (bulkCat) bulkCat.insertAdjacentHTML('beforeend', `<option value="${c.id}">${esc(c.name)}</option>`);
       });
       sel.value = curFilter;
+
+      const sCatList = document.getElementById('settingsCatList');
+      if (sCatList) {
+        sCatList.innerHTML = state.categories.length ? state.categories.map(c => `
+          <div style="display:flex;align-items:center;justify-content:space-between;padding:9px 12px;border-bottom:1px solid var(--border)">
+            <span class="cat-pill"><span class="dot" style="background:${esc(c.color)}"></span>${esc(c.name)} <span class="sb-count">(${c.log_count || 0})</span></span>
+            <div style="display:flex;gap:6px">
+              <button class="btn btn-sm" onclick="openCategoryModal('${c.id}')">Edit</button>
+              <button class="btn btn-sm btn-danger" onclick="deleteCategoryDirect('${c.id}', '${esc(c.name)}')">Delete</button>
+            </div>
+          </div>
+        `).join('') : '<div style="padding:12px;font-size:0.82rem;color:var(--text-dim)">No categories yet.</div>';
+      }
     }
 
     async function loadTags() {
@@ -1501,22 +1574,35 @@
 
       if (!state.tags.length) {
         sb.innerHTML = '<div class="sb-empty sb-hide">Add tags to organize logs</div>';
-        return;
-      }
-      sb.innerHTML = state.tags.map(t => `
-        <button class="sb-item ${state.tagId === t.id ? 'active' : ''}" onclick="filterByTag('${t.id}')">
-          <span class="sb-item-left">
-            <span class="mono" style="color:${esc(t.color)};font-weight:700">#</span>
-            <span class="sb-item-label sb-hide mono">${esc(t.name)}</span>
-          </span>
-          <span class="sb-item-right sb-hide">
-            <span class="sb-edit-btn" onclick="event.stopPropagation(); openTagModal('${t.id}')" title="Edit">
-              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/></svg>
+      } else {
+        sb.innerHTML = state.tags.map(t => `
+          <button class="sb-item ${state.tagId === t.id ? 'active' : ''}" onclick="filterByTag('${t.id}')">
+            <span class="sb-item-left">
+              <span class="mono" style="color:${esc(t.color)};font-weight:700">#</span>
+              <span class="sb-item-label sb-hide mono">${esc(t.name)}</span>
             </span>
-            <span class="sb-count">${t.log_count || 0}</span>
-          </span>
-        </button>
-      `).join('');
+            <span class="sb-item-right sb-hide">
+              <span class="sb-edit-btn" onclick="event.stopPropagation(); openTagModal('${t.id}')" title="Edit">
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/></svg>
+              </span>
+              <span class="sb-count">${t.log_count || 0}</span>
+            </span>
+          </button>
+        `).join('');
+      }
+
+      const sTagList = document.getElementById('settingsTagList');
+      if (sTagList) {
+        sTagList.innerHTML = state.tags.length ? state.tags.map(t => `
+          <div style="display:flex;align-items:center;justify-content:space-between;padding:9px 12px;border-bottom:1px solid var(--border)">
+            <span class="mono" style="font-size:0.84rem"><span style="color:${esc(t.color)};font-weight:700">#</span>${esc(t.name)} <span class="sb-count">(${t.log_count || 0})</span></span>
+            <div style="display:flex;gap:6px">
+              <button class="btn btn-sm" onclick="openTagModal('${t.id}')">Edit</button>
+              <button class="btn btn-sm btn-danger" onclick="deleteTagDirect('${t.id}', '${esc(t.name)}')">Delete</button>
+            </div>
+          </div>
+        `).join('') : '<div style="padding:12px;font-size:0.82rem;color:var(--text-dim)">No tags yet.</div>';
+      }
     }
 
     function setView(v) {
@@ -1721,14 +1807,121 @@
       document.getElementById('bulkCount').textContent = `${state.selected.size} selected`;
       bar.classList.toggle('show', state.selected.size > 0);
     }
-    async function bulkDelete() {
-      if (!confirm(`Delete ${state.selected.size} selected logs?`)) return;
-      for (const id of Array.from(state.selected)) {
-        await api(`/api/logs/${id}`, { method: 'DELETE' });
-      }
-      clearSelection();
-      toast('Selected logs deleted');
+    async function runBulkAction(action, extra = {}) {
+      const ids = Array.from(state.selected);
+      if (!ids.length) return;
+      const res = await api('/api/logs/bulk', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ids, action, ...extra })
+      });
+      toast(`Updated ${res.affected || 0} logs`);
+      if (action === 'delete') clearSelection();
       refreshSidebarAndData();
+    }
+    function onBulkCategoryChange(sel) {
+      const val = sel.value;
+      sel.value = '';
+      if (!val) return;
+      runBulkAction('category', { category_id: val === '__none__' ? null : val });
+    }
+    function onBulkAddTag() {
+      const inp = document.getElementById('bulkTagInput');
+      const tag = inp.value.replace(/^#/, '').trim();
+      if (!tag) return;
+      inp.value = '';
+      runBulkAction('add_tag', { tag });
+    }
+    function getSelectedLogs() {
+      return state.logs.filter(l => state.selected.has(l.id));
+    }
+    function buildSelectedJSONPayload(sel) {
+      const usedCatIDs = new Set(sel.map(l => l.category_id).filter(Boolean));
+      const usedCategories = state.categories.filter(c => usedCatIDs.has(c.id));
+      return {
+        exported_at: new Date().toISOString(),
+        categories: usedCategories,
+        logs: sel
+      };
+    }
+    async function writeToClipboard(text) {
+      if (navigator.clipboard && window.isSecureContext) {
+        try {
+          await navigator.clipboard.writeText(text);
+          return true;
+        } catch {}
+      }
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.setAttribute('readonly', '');
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      let ok = false;
+      try { ok = document.execCommand('copy'); } catch {}
+      document.body.removeChild(ta);
+      return ok;
+    }
+
+    async function copySelectedJSON() {
+      const sel = getSelectedLogs();
+      if (!sel.length) return;
+      const btn = document.getElementById('bulkCopyJsonBtn');
+      const jsonStr = JSON.stringify(buildSelectedJSONPayload(sel), null, 2);
+      const ok = await writeToClipboard(jsonStr);
+      if (!ok) return;
+      if (btn) {
+        btn.style.transition = 'transform 0.15s ease, border-color 0.15s ease, color 0.15s ease';
+        btn.style.transform = 'scale(0.95)';
+        setTimeout(() => { btn.style.transform = 'scale(1)'; }, 90);
+        btn.style.borderColor = 'var(--success)';
+        btn.style.color = 'var(--success)';
+        btn.innerHTML = `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M20 6 9 17l-5-5"/></svg><span>Copied!</span>`;
+        clearTimeout(btn._copyTimer);
+        btn._copyTimer = setTimeout(() => {
+          btn.style.borderColor = '';
+          btn.style.color = '';
+          btn.style.transform = '';
+          btn.textContent = 'Copy JSON';
+        }, 1800);
+      }
+    }
+    function downloadBlob(filename, content, mime) {
+      const blob = new Blob([content], { type: mime });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      a.click();
+      URL.revokeObjectURL(url);
+    }
+    function exportSelectedJSON() {
+      const sel = getSelectedLogs();
+      if (!sel.length) return;
+      const payload = buildSelectedJSONPayload(sel);
+      downloadBlob(`logs_selected_${Date.now()}.json`, JSON.stringify(payload, null, 2), 'application/json');
+    }
+    function exportSelectedCSV() {
+      const sel = getSelectedLogs();
+      if (!sel.length) return;
+      const csvEsc = v => `"${String(v ?? '').replace(/"/g, '""')}"`;
+      const header = ['id', 'category', 'tags', 'pinned', 'message', 'created_at', 'updated_at'].join(',');
+      const rows = sel.map(l => [
+        csvEsc(l.id),
+        csvEsc(l.category_name || ''),
+        csvEsc((l.tags || []).map(t => t.name).join(',')),
+        l.pinned ? 'true' : 'false',
+        csvEsc(l.message),
+        csvEsc(l.created_at),
+        csvEsc(l.updated_at)
+      ].join(','));
+      downloadBlob(`logs_selected_${Date.now()}.csv`, [header, ...rows].join('\n'), 'text/csv;charset=utf-8');
+    }
+    async function bulkDelete() {
+      const ok = await appConfirm('Delete Selected Logs', `Delete ${state.selected.size} selected logs? This action cannot be undone.`);
+      if (!ok) return;
+      await runBulkAction('delete');
     }
 
     /* Log Modal */
@@ -1856,7 +2049,8 @@
     }
 
     async function deleteLog(id) {
-      if (!confirm('Delete this log entry?')) return;
+      const ok = await appConfirm('Delete Log', 'Are you sure you want to delete this log entry?');
+      if (!ok) return;
       await api(`/api/logs/${id}`, { method: 'DELETE' });
       toast('Log deleted');
       refreshSidebarAndData();
@@ -1966,13 +2160,32 @@
       }
     }
     async function deleteTaxonomy() {
-      if (!state.taxEditId || !confirm('Delete this item?')) return;
+      if (!state.taxEditId) return;
+      const label = state.taxMode === 'category' ? 'category' : 'tag';
+      const ok = await appConfirm('Delete ' + (state.taxMode === 'category' ? 'Category' : 'Tag'), `Are you sure you want to delete this ${label}?`);
+      if (!ok) return;
       const base = state.taxMode === 'category' ? '/api/categories' : '/api/tags';
       await api(`${base}/${state.taxEditId}`, { method: 'DELETE' });
       if (state.taxMode === 'category' && state.categoryId === state.taxEditId) state.categoryId = '';
       if (state.taxMode === 'tag' && state.tagId === state.taxEditId) state.tagId = '';
       closeModal('taxModal');
       toast(state.taxMode === 'category' ? 'Category deleted' : 'Tag deleted');
+      refreshSidebarAndData();
+    }
+    async function deleteCategoryDirect(id, name) {
+      const ok = await appConfirm('Delete Category', `Delete category "${name}"?`);
+      if (!ok) return;
+      await api(`/api/categories/${id}`, { method: 'DELETE' });
+      if (state.categoryId === id) state.categoryId = '';
+      toast('Category deleted');
+      refreshSidebarAndData();
+    }
+    async function deleteTagDirect(id, name) {
+      const ok = await appConfirm('Delete Tag', `Delete tag "#${name}"?`);
+      if (!ok) return;
+      await api(`/api/tags/${id}`, { method: 'DELETE' });
+      if (state.tagId === id) state.tagId = '';
+      toast('Tag deleted');
       refreshSidebarAndData();
     }
 
@@ -2088,9 +2301,53 @@
     }
     function switchSettingsTab(tab) {
       document.getElementById('tabGenBtn').classList.toggle('active', tab === 'gen');
+      document.getElementById('tabTaxBtn').classList.toggle('active', tab === 'tax');
+      document.getElementById('tabDataBtn').classList.toggle('active', tab === 'data');
       document.getElementById('tabApiBtn').classList.toggle('active', tab === 'api');
       document.getElementById('settingsGenTab').style.display = tab === 'gen' ? 'block' : 'none';
+      document.getElementById('settingsTaxTab').style.display = tab === 'tax' ? 'block' : 'none';
+      document.getElementById('settingsDataTab').style.display = tab === 'data' ? 'block' : 'none';
       document.getElementById('settingsApiTab').style.display = tab === 'api' ? 'block' : 'none';
+    }
+    async function runSettingsImport() {
+      const fmt = document.getElementById('settingsImportFormat').value;
+      const fileInp = document.getElementById('settingsImportFile');
+      const raw = document.getElementById('settingsImportRaw').value.trim();
+      if (fileInp.files.length === 0 && !raw) return toast('Select a file or paste JSON');
+      setBtnLoading('settingsImportBtn', true, 'Importing...');
+      try {
+        let res;
+        if (fileInp.files.length > 0) {
+          const fd = new FormData();
+          fd.append('file', fileInp.files[0]);
+          res = await api(`/api/import?format=${fmt}`, { method: 'POST', body: fd });
+        } else {
+          res = await api(`/api/import?format=${fmt}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: raw });
+        }
+        document.getElementById('settingsImportFile').value = '';
+        document.getElementById('settingsImportRaw').value = '';
+        const resBox = document.getElementById('settingsImportResult');
+        if (resBox) {
+          const errs = (res.errors && res.errors.length)
+            ? `<ul style="margin:8px 0 0 16px;color:var(--danger);font-size:0.78rem">${res.errors.slice(0, 10).map(e => `<li>${esc(e)}</li>`).join('')}</ul>`
+            : '';
+          resBox.style.display = 'block';
+          resBox.innerHTML = `
+            <div style="display:flex;gap:14px;flex-wrap:wrap;font-weight:600">
+              <span style="color:var(--success)">Imported: ${res.imported || 0}</span>
+              <span style="color:var(--text-muted)">Skipped: ${res.skipped || 0}</span>
+              <span style="color:${(res.failed || 0) > 0 ? 'var(--danger)' : 'var(--text-muted)'}">Failed: ${res.failed || 0}</span>
+            </div>
+            ${errs}
+          `;
+        }
+        toast(`Imported ${res.imported || 0} logs (${res.skipped || 0} skipped)`);
+        refreshSidebarAndData();
+      } catch (err) {
+        toast(err.message || 'Import failed');
+      } finally {
+        setBtnLoading('settingsImportBtn', false);
+      }
     }
     async function loadTokens() {
       const tokens = await api('/api/tokens');
@@ -2151,6 +2408,25 @@
       window.location.href = '/login';
     }
 
+    /* In-app Confirm Dialog */
+    let confirmResolver = null;
+    function appConfirm(title, message) {
+      return new Promise(resolve => {
+        confirmResolver = resolve;
+        document.getElementById('confirmTitle').textContent = title;
+        document.getElementById('confirmMessage').textContent = message;
+        openModal('confirmModal');
+      });
+    }
+    function resolveConfirm(ok) {
+      closeModal('confirmModal');
+      if (confirmResolver) {
+        const fn = confirmResolver;
+        confirmResolver = null;
+        fn(ok);
+      }
+    }
+
     /* Helpers */
     function openModal(id) { document.getElementById(id).classList.add('open'); }
     function closeModal(id) { document.getElementById(id).classList.remove('open'); }
@@ -2162,7 +2438,7 @@
     }
     function closeMenus() { document.querySelectorAll('.dropdown-menu').forEach(m => m.classList.remove('open')); }
     function copyText(txt) {
-      navigator.clipboard.writeText(txt).then(() => toast('Copied to clipboard'));
+      writeToClipboard(txt).then(ok => { if (ok) toast('Copied to clipboard'); });
     }
 
     document.addEventListener('click', (e) => {
@@ -2183,12 +2459,44 @@
       }
     });
 
+    let lastSyncAt = Date.now();
+    let syncInFlight = false;
+    async function silentRefresh() {
+      if (syncInFlight) return;
+      syncInFlight = true;
+      lastSyncAt = Date.now();
+      try {
+        await refreshSidebarAndData();
+      } catch {} finally {
+        syncInFlight = false;
+      }
+    }
+    async function manualRefresh() {
+      const icon = document.getElementById('refreshIcon');
+      if (icon) icon.style.animation = 'spin 0.7s linear infinite';
+      try {
+        await silentRefresh();
+        toast('Refreshed');
+      } finally {
+        if (icon) icon.style.animation = '';
+      }
+    }
+    function handleTabReturn() {
+      if (document.visibilityState === 'visible' && Date.now() - lastSyncAt >= 3000) {
+        silentRefresh();
+      }
+    }
+    document.addEventListener('visibilitychange', handleTabReturn);
+    window.addEventListener('focus', () => {
+      if (Date.now() - lastSyncAt >= 3000) silentRefresh();
+    });
+
     let sseTimer = null;
     function connectSSE() {
       const es = new EventSource('/api/events');
       const refresh = () => {
         clearTimeout(sseTimer);
-        sseTimer = setTimeout(() => refreshSidebarAndData(), 600);
+        sseTimer = setTimeout(() => silentRefresh(), 600);
       };
       ['log.created','log.updated','log.deleted','log.pinned','category.created','category.updated','category.deleted','tag.created','tag.updated','tag.deleted','import.completed'].forEach(ev => {
         es.addEventListener(ev, refresh);

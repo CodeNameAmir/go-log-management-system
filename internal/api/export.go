@@ -242,6 +242,8 @@ func (s *Server) handleImport(w http.ResponseWriter, r *http.Request) {
 			Message:    row.Message,
 			CategoryID: catID,
 			Pinned:     row.Pinned,
+			CreatedAt:  row.CreatedAt,
+			UpdatedAt:  row.UpdatedAt,
 		}, tagIDs); err != nil {
 			result.Failed++
 			appendImportError(&result, fmt.Sprintf("row %d failed: %v", line, err))
