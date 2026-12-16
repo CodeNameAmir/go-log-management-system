@@ -192,14 +192,21 @@ func main() {
 	if pgDSN != "" {
 		printInfo("Shared Database: Connecting to PostgreSQL in background...")
 		go func() {
-			pgDB, err := database.Open(pgDSN)
-			if err != nil {
-				printWarn("PostgreSQL connection failed (%v). Local SQLite remains available.", err)
-				srv.SetRemoteStatus("error", err.Error())
-				return
+			var pgDB *database.DB
+			var err error
+			for attempt := 1; attempt <= 2; attempt++ {
+				pgDB, err = database.Open(pgDSN)
+				if err == nil {
+					srv.SetRemoteDB(pgDB)
+					printSuccess("Shared Database: Connected (PostgreSQL)")
+					return
+				}
+				if attempt == 1 {
+					time.Sleep(2 * time.Second)
+				}
 			}
-			srv.SetRemoteDB(pgDB)
-			printSuccess("Shared Database: Connected (PostgreSQL)")
+			printWarn("PostgreSQL connection failed (%v). Local SQLite remains available.", err)
+			srv.SetRemoteStatus("error", err.Error())
 		}()
 	}
 
