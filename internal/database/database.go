@@ -773,6 +773,14 @@ func (db *DB) DeleteTag(ctx context.Context, userID, id string) error {
 
 func (db *DB) CreateLogAndGet(ctx context.Context, l *models.Log, tagIDs []string) (models.Log, error) {
 	now := time.Now().UTC()
+	createdAt := now
+	if !l.CreatedAt.IsZero() {
+		createdAt = l.CreatedAt.UTC()
+	}
+	updatedAt := createdAt
+	if !l.UpdatedAt.IsZero() {
+		updatedAt = l.UpdatedAt.UTC()
+	}
 	if l.ID == "" {
 		l.ID = uuid.NewString()
 	}
@@ -789,7 +797,7 @@ func (db *DB) CreateLogAndGet(ctx context.Context, l *models.Log, tagIDs []strin
 
 	_, err = tx.ExecContext(ctx, db.rebind(
 		`INSERT INTO logs (id, user_id, message, category_id, pinned, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)`),
-		l.ID, l.UserID, l.Message, catID, l.Pinned, now, now,
+		l.ID, l.UserID, l.Message, catID, l.Pinned, createdAt, updatedAt,
 	)
 	if err != nil {
 		return models.Log{}, err

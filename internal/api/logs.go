@@ -38,6 +38,113 @@ type logReq struct {
 	Tags       []string `json:"tags"`
 }
 
+func (s *Server) handleBulkLogs(w http.ResponseWriter, r *http.Request) {
+	userID := getUserID(r)
+	var req struct {
+		IDs        []string `json:"ids"`
+		Action     string   `json:"action"` // pin | unpin | delete | category | add_tag
+		CategoryID *string  `json:"category_id"`
+		Tag        string   `json:"tag"`
+	}
+	if err := readJSON(w, r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid json")
+		return
+	}
+	if len(req.IDs) == 0 {
+		writeJSON(w, http.StatusOK, map[string]any{"affected": 0})
+		return
+	}
+	if len(req.IDs) > 200 {
+		writeError(w, http.StatusBadRequest, "bulk action limited to 200 logs")
+		return
+	}
+
+	db := s.dbFor(r)
+	var validCatID *string
+	if req.Action == "category" && req.CategoryID != nil && strings.TrimSpace(*req.CategoryID) != "" {
+		c, err := s.validateRequiredCategory(r, userID, req.CategoryID)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		validCatID = c
+	}
+
+	var addTagID string
+	if req.Action == "add_tag" {
+		clean := strings.TrimPrefix(strings.TrimSpace(req.Tag), "#")
+		if clean == "" {
+			writeError(w, http.StatusBadRequest, "tag required")
+			return
+		}
+		tg, err := db.GetOrCreateTagByName(r.Context(), userID, clean, tagColorForName(clean))
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "tag error")
+			return
+		}
+		addTagID = tg.ID
+	}
+
+	affected := 0
+	for _, id := range req.IDs {
+		if _, err := uuid.Parse(id); err != nil {
+			continue
+		}
+		switch req.Action {
+		case "delete":
+			if attPath, err := db.DeleteLog(r.Context(), userID, id); err == nil {
+				if attPath != "" {
+					_ = tryRemoveFile(s.uploadDir, attPath)
+				}
+				affected++
+			}
+		case "pin", "unpin":
+			existing, err := db.GetLog(r.Context(), userID, id)
+			if err != nil {
+				continue
+			}
+			existing.Pinned = (req.Action == "pin")
+			if _, err := db.UpdateLogAndGet(r.Context(), &existing, nil); err == nil {
+				affected++
+			}
+		case "category":
+			existing, err := db.GetLog(r.Context(), userID, id)
+			if err != nil {
+				continue
+			}
+			existing.CategoryID = validCatID
+			if _, err := db.UpdateLogAndGet(r.Context(), &existing, nil); err == nil {
+				affected++
+			}
+		case "add_tag":
+			existing, err := db.GetLog(r.Context(), userID, id)
+			if err != nil {
+				continue
+			}
+			tagIDs := make([]string, 0, len(existing.Tags)+1)
+			hasTag := false
+			for _, t := range existing.Tags {
+				tagIDs = append(tagIDs, t.ID)
+				if t.ID == addTagID {
+					hasTag = true
+				}
+			}
+			if !hasTag {
+				tagIDs = append(tagIDs, addTagID)
+			}
+			if _, err := db.UpdateLogAndGet(r.Context(), &existing, tagIDs); err == nil {
+				affected++
+			}
+		default:
+			writeError(w, http.StatusBadRequest, "unsupported bulk action")
+			return
+		}
+	}
+
+	s.broker.Publish("log.updated", map[string]any{"bulk": req.Action, "affected": affected})
+	writeJSON(w, http.StatusOK, map[string]any{"affected": affected})
+}
+
 func (s *Server) handleCreateLog(w http.ResponseWriter, r *http.Request) {
 	userID := getUserID(r)
 	var req logReq

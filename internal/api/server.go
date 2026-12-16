@@ -29,6 +29,7 @@ type Server struct {
 	broker       *Broker
 	webFS        fs.FS
 	uploadDir    string
+	configPath   string
 	maxUpload    int64
 	dbLocal      database.Storer
 	mu           sync.RWMutex
@@ -39,9 +40,10 @@ type Server struct {
 
 // Config holds tunables for the HTTP server.
 type Config struct {
-	UploadDir string
-	MaxUpload int64 // bytes
-	WebFS     fs.FS
+	UploadDir  string
+	ConfigPath string
+	MaxUpload  int64 // bytes
+	WebFS      fs.FS
 }
 
 // NewServer constructs a Server with all routes registered.
@@ -52,12 +54,16 @@ func NewServer(dbLocal, dbRemote database.Storer, broker *Broker, cfg Config) *S
 	if cfg.UploadDir == "" {
 		cfg.UploadDir = "uploads"
 	}
+	if cfg.ConfigPath == "" {
+		cfg.ConfigPath = "config.json"
+	}
 
 	s := &Server{
 		mux:          http.NewServeMux(),
 		broker:       broker,
 		webFS:        cfg.WebFS,
 		uploadDir:    cfg.UploadDir,
+		configPath:   cfg.ConfigPath,
 		maxUpload:    cfg.MaxUpload,
 		dbLocal:      dbLocal,
 		dbRemote:     dbRemote,
@@ -100,6 +106,7 @@ func (s *Server) routes() {
 
 	s.mux.HandleFunc("GET /api/logs", s.RequireAuth(s.handleListLogs))
 	s.mux.HandleFunc("POST /api/logs", s.RequireAuth(s.handleCreateLog))
+	s.mux.HandleFunc("POST /api/logs/bulk", s.RequireAuth(s.handleBulkLogs))
 	s.mux.HandleFunc("GET /api/logs/{id}", s.RequireAuth(s.handleGetLog))
 	s.mux.HandleFunc("PUT /api/logs/{id}", s.RequireAuth(s.handleUpdateLog))
 	s.mux.HandleFunc("DELETE /api/logs/{id}", s.RequireAuth(s.handleDeleteLog))
@@ -321,7 +328,7 @@ func (s *Server) handleConfigurePostgres(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	if err := saveDatabaseURLToConfig("config.json", dsn); err != nil {
+	if err := saveDatabaseURLToConfig(s.configPath, dsn); err != nil {
 		_ = pgDB.Close()
 		slog.Error("save config.json", "err", err)
 		writeError(w, http.StatusInternalServerError, "connected, but failed to save config.json")
