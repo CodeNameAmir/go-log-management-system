@@ -125,7 +125,7 @@ func Open(dsnOrPath string) (*DB, error) {
 		conn.SetConnMaxIdleTime(5 * time.Minute)
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 
 	if err := conn.PingContext(ctx); err != nil {

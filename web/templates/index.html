@@ -272,6 +272,16 @@
       display: inline-block;
     }
     @keyframes spin { to { transform: rotate(360deg); } }
+    .skel {
+      background: linear-gradient(90deg, var(--surface-elevated) 25%, var(--surface-hover) 50%, var(--surface-elevated) 75%);
+      background-size: 200% 100%;
+      animation: skelShimmer 1.4s ease-in-out infinite;
+      border-radius: 6px;
+    }
+    @keyframes skelShimmer {
+      0% { background-position: 200% 0; }
+      100% { background-position: -200% 0; }
+    }
 
     .settings-info-card {
       display: flex;
@@ -436,7 +446,7 @@
       overflow: hidden;
     }
     .table-wrap { overflow-x: auto; }
-    table { width: 100%; border-collapse: collapse; }
+    table { width: 100%; border-collapse: collapse; table-layout: fixed; }
     th {
       text-align: start;
       font-size: 0.75rem;
@@ -453,6 +463,7 @@
       font-size: 0.84rem;
       vertical-align: middle;
     }
+    tbody tr { height: 50.67px; }
     tr:last-child td { border-bottom: none; }
     tr.pinned-row { background: var(--pinned-row); }
     tbody tr:hover { background: var(--surface-hover); }
@@ -995,12 +1006,12 @@
             <table>
               <thead>
                 <tr>
-                  <th style="width:36px"><input type="checkbox" id="selectAllChk" onchange="toggleSelectAll(this.checked)"></th>
-                  <th style="width:36px"></th>
-                  <th data-i18n="category">Category</th>
+                  <th style="width:38px"><input type="checkbox" id="selectAllChk" onchange="toggleSelectAll(this.checked)"></th>
+                  <th style="width:38px"></th>
+                  <th style="width:150px" data-i18n="category">Category</th>
                   <th data-i18n="message">Message</th>
-                  <th data-i18n="tags">Tags</th>
-                  <th data-i18n="time">Time</th>
+                  <th style="width:190px" data-i18n="tags">Tags</th>
+                  <th style="width:105px" data-i18n="time">Time</th>
                   <th style="width:64px;text-align:end" data-i18n="actions">Actions</th>
                 </tr>
               </thead>
@@ -1467,18 +1478,75 @@
 
     function renderSkeletonRows() {
       const tbody = document.getElementById('logsTbody');
+      const mobile = document.getElementById('mobileCards');
       document.getElementById('emptyState').classList.remove('show');
-      tbody.innerHTML = Array.from({ length: 4 }).map(() => `
-        <tr>
-          <td><div style="width:14px;height:14px;border-radius:4px;background:var(--surface-elevated)"></div></td>
-          <td></td>
-          <td><div style="width:72px;height:12px;border-radius:6px;background:var(--surface-elevated)"></div></td>
-          <td><div style="width:70%;height:12px;border-radius:6px;background:var(--surface-elevated)"></div></td>
-          <td><div style="width:60px;height:12px;border-radius:6px;background:var(--surface-elevated)"></div></td>
-          <td><div style="width:48px;height:12px;border-radius:6px;background:var(--surface-elevated)"></div></td>
-          <td></td>
-        </tr>
+      const cachedCount = parseInt(localStorage.getItem('lb_last_count') || '10', 10);
+      const rowCount = Math.max(4, Math.min(state.perPage, cachedCount || 10));
+      const msgWidths = ['76%', '58%', '84%', '64%', '71%', '52%', '80%', '62%'];
+      const catWidths = [68, 82, 60, 74, 66, 78, 70, 64];
+      tbody.innerHTML = Array.from({ length: rowCount }).map((_, i) => {
+        const mw = msgWidths[i % msgWidths.length];
+        const cw = catWidths[i % catWidths.length];
+        return `
+        <tr style="pointer-events:none;height:50.67px">
+          <td><div class="skel" style="width:14px;height:14px;border-radius:4px"></div></td>
+          <td><div class="skel" style="width:14px;height:14px;border-radius:50%"></div></td>
+          <td>
+            <div style="display:flex;align-items:center;gap:8px">
+              <div class="skel" style="width:8px;height:8px;border-radius:50%;flex-shrink:0"></div>
+              <div class="skel" style="width:${cw}px;height:12px"></div>
+            </div>
+          </td>
+          <td><div class="skel" style="width:${mw};height:13px"></div></td>
+          <td>
+            <div style="display:flex;gap:8px">
+              <div class="skel" style="width:52px;height:12px"></div>
+              ${i % 2 === 0 ? '<div class="skel" style="width:44px;height:12px"></div>' : ''}
+            </div>
+          </td>
+          <td><div class="skel" style="width:48px;height:12px"></div></td>
+          <td style="text-align:end"><div class="skel" style="width:26px;height:30px;margin-inline-start:auto;border-radius:7px"></div></td>
+        </tr>`;
+      }).join('');
+
+      mobile.innerHTML = [0, 1, 2, 3].map(i => `
+        <div class="m-card" style="pointer-events:none">
+          <div class="m-card-head">
+            <div style="display:flex;align-items:center;gap:8px">
+              <div class="skel" style="width:8px;height:8px;border-radius:50%"></div>
+              <div class="skel" style="width:${catWidths[i]}px;height:12px"></div>
+            </div>
+            <div class="skel" style="width:44px;height:11px"></div>
+          </div>
+          <div class="skel" style="width:${msgWidths[i]};height:14px;margin-bottom:10px"></div>
+          <div style="display:flex;gap:8px">
+            <div class="skel" style="width:50px;height:12px"></div>
+            <div class="skel" style="width:42px;height:12px"></div>
+          </div>
+        </div>
       `).join('');
+
+      const sbCats = document.getElementById('sbCategories');
+      const sbTags = document.getElementById('sbTags');
+      if (sbCats) {
+        sbCats.innerHTML = [74, 58, 66].map(w => `
+          <div style="display:flex;align-items:center;justify-content:space-between;padding:8px 10px">
+            <div style="display:flex;align-items:center;gap:9px">
+              <div class="skel" style="width:8px;height:8px;border-radius:50%"></div>
+              <div class="skel sb-hide" style="width:${w}px;height:12px"></div>
+            </div>
+            <div class="skel sb-hide" style="width:16px;height:11px"></div>
+          </div>
+        `).join('');
+      }
+      if (sbTags) {
+        sbTags.innerHTML = [56, 68, 48].map(w => `
+          <div style="display:flex;align-items:center;justify-content:space-between;padding:8px 10px">
+            <div class="skel sb-hide" style="width:${w}px;height:12px"></div>
+            <div class="skel sb-hide" style="width:16px;height:11px"></div>
+          </div>
+        `).join('');
+      }
     }
 
     async function init() {
@@ -1498,6 +1566,7 @@
         state.tags = boot.tags || [];
         state.logs = boot.logs || [];
         state.total = boot.total || 0;
+        localStorage.setItem('lb_last_count', String(state.logs.length));
         document.getElementById('sbAllCount').textContent = boot.stats.total_logs || 0;
         document.getElementById('sbPinnedCount').textContent = boot.stats.pinned_logs || 0;
         renderCategoriesUI();

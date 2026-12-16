@@ -123,10 +123,14 @@ func (s *Server) handleExport(w http.ResponseWriter, r *http.Request) {
 }
 
 type importResult struct {
-	Imported int64    `json:"imported"`
-	Skipped  int64    `json:"skipped"`
-	Failed   int64    `json:"failed"`
-	Errors   []string `json:"errors,omitempty"`
+	Total      int64        `json:"total"`
+	Imported   int64        `json:"imported"`
+	Skipped    int64        `json:"skipped"`
+	Failed     int64        `json:"failed"`
+	Categories []string     `json:"categories"`
+	Tags       []string     `json:"tags"`
+	Preview    []models.Log `json:"preview"`
+	Errors     []string     `json:"errors,omitempty"`
 }
 
 type importLogRow struct {
@@ -200,7 +204,14 @@ func (s *Server) handleImport(w http.ResponseWriter, r *http.Request) {
 		seen[logImportSignature(l.CategoryName, l.Message, l.CreatedAt, l.UpdatedAt)] = struct{}{}
 	}
 
-	result := importResult{}
+	result := importResult{
+		Total:      int64(len(parsed)),
+		Categories: []string{},
+		Tags:       []string{},
+		Preview:    []models.Log{},
+	}
+	usedCats := make(map[string]struct{})
+	usedTags := make(map[string]struct{})
 	for i, row := range parsed {
 		line := i + 1
 		row.Message = strings.TrimSpace(row.Message)
@@ -237,17 +248,34 @@ func (s *Server) handleImport(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 
-		if _, err := s.dbFor(r).CreateLogAndGet(r.Context(), &models.Log{
+		createdLog, err := s.dbFor(r).CreateLogAndGet(r.Context(), &models.Log{
 			UserID:     userID,
 			Message:    row.Message,
 			CategoryID: catID,
 			Pinned:     row.Pinned,
 			CreatedAt:  row.CreatedAt,
 			UpdatedAt:  row.UpdatedAt,
-		}, tagIDs); err != nil {
+		}, tagIDs)
+		if err != nil {
 			result.Failed++
 			appendImportError(&result, fmt.Sprintf("row %d failed: %v", line, err))
 			continue
+		}
+
+		if createdLog.CategoryName != "" {
+			if _, ok := usedCats[createdLog.CategoryName]; !ok {
+				usedCats[createdLog.CategoryName] = struct{}{}
+				result.Categories = append(result.Categories, createdLog.CategoryName)
+			}
+		}
+		for _, tg := range createdLog.Tags {
+			if _, ok := usedTags[tg.Name]; !ok {
+				usedTags[tg.Name] = struct{}{}
+				result.Tags = append(result.Tags, tg.Name)
+			}
+		}
+		if len(result.Preview) < 5 {
+			result.Preview = append(result.Preview, createdLog)
 		}
 
 		seen[sig] = struct{}{}
