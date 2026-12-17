@@ -249,10 +249,12 @@ func main() {
 	<-quitChan
 
 	printWarn("Shutdown requested")
+	broker.Stop()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	if err := httpSrv.Shutdown(ctx); err != nil {
 		printError("Shutdown error: %v", err)
+		_ = httpSrv.Close()
 	}
 	printInfo("Server stopped")
 }

@@ -19,6 +19,7 @@ type Broker struct {
 	unreg     chan chan []byte
 	broadcast chan []byte
 	done      chan struct{}
+	stopOnce  sync.Once
 }
 
 // NewBroker creates and starts an SSE broker.
@@ -99,7 +100,9 @@ func (b *Broker) PublishEvent(e models.SSEEvent) {
 
 // Stop gracefully shuts down the broker.
 func (b *Broker) Stop() {
-	close(b.done)
+	b.stopOnce.Do(func() {
+		close(b.done)
+	})
 }
 
 // ClientCount returns the number of currently connected clients.
@@ -125,11 +128,18 @@ func (b *Broker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Access-Control-Allow-Origin", "*")
 
 	client := make(chan []byte, 64)
-	b.register <- client
+	select {
+	case b.register <- client:
+	case <-b.done:
+		return
+	}
 
 	ctx := r.Context()
 	defer func() {
-		b.unreg <- client
+		select {
+		case b.unreg <- client:
+		case <-b.done:
+		}
 	}()
 
 	// Send hello immediately after registration
@@ -142,6 +152,8 @@ func (b *Broker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	for {
 		select {
+		case <-b.done:
+			return
 		case <-ctx.Done():
 			return
 		case msg, ok := <-client:

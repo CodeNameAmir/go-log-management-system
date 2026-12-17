@@ -280,6 +280,19 @@ func (s *Server) handleLocalSignup(w http.ResponseWriter, r *http.Request, rawUs
 		return
 	}
 
+	rawToken, err := randomHexToken(32)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "session generation failed")
+		return
+	}
+	expiresAt := time.Now().UTC().Add(sessionDuration)
+	if err := s.dbLocal.CreateSession(r.Context(), u.ID, hashToken(rawToken), expiresAt); err != nil {
+		slog.Error("local signup create session", "err", err)
+		writeError(w, http.StatusInternalServerError, "failed to create session")
+		return
+	}
+	s.setAuthCookies(w, rawToken, "local", expiresAt)
+
 	writeJSON(w, http.StatusCreated, map[string]any{
 		"id":       u.ID,
 		"username": u.Username,

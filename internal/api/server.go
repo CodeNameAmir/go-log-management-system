@@ -127,8 +127,21 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("POST /api/config/postgres/retry", s.handleRetryPostgres)
 	s.mux.HandleFunc("GET /login", s.handleLoginPage)
 
-	// Webhook log ingestion via API token
+	// Webhook log ingestion via API token (with AALMS-compatible /api/webhook alias)
 	s.mux.HandleFunc("POST /api/ingest", s.handleIngestWebhook)
+	s.mux.HandleFunc("POST /api/webhook", s.handleIngestWebhook)
+	s.mux.HandleFunc("GET /api/database-mode", s.RequireAuth(func(w http.ResponseWriter, r *http.Request) {
+		db := s.dbFor(r)
+		if db == nil {
+			writeError(w, http.StatusServiceUnavailable, "database unavailable")
+			return
+		}
+		mode := "local"
+		if db.Dialect() == "postgres" {
+			mode = "supabase"
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"mode": mode, "dialect": db.Dialect()})
+	}))
 
 	// Protected API
 	s.mux.HandleFunc("GET /api/bootstrap", s.RequireAuth(s.handleBootstrap))
