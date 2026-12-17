@@ -11,18 +11,18 @@
   <script src="/static/chart.umd.min.js"></script>
   <style>
     :root, :root[data-theme="dark"] {
-      --bg: #0f1115;
-      --sidebar: #15181e;
-      --surface: #15181e;
-      --surface-2: #0f1115;
-      --surface-elevated: #1b1f27;
-      --surface-hover: #212630;
+      --bg: #0f1014;
+      --sidebar: #121318;
+      --surface: #14161b;
+      --surface-2: #0f1014;
+      --surface-elevated: #1a1d24;
+      --surface-hover: #21242d;
       --pinned-row: rgba(234, 179, 8, 0.07);
-      --border: rgba(255, 255, 255, 0.08);
-      --border-strong: rgba(255, 255, 255, 0.14);
-      --text: #eef0f4;
-      --text-muted: #a1a8b3;
-      --text-dim: #6e7684;
+      --border: #23262f;
+      --border-strong: #2c303c;
+      --text: #f3f4f6;
+      --text-muted: #d1d5db;
+      --text-dim: #7e8698;
       --primary: #3b82f6;
       --primary-hover: #2563eb;
       --amber: #eab308;
@@ -30,27 +30,27 @@
       --danger-bg: rgba(239, 68, 68, 0.1);
       --success: #22c55e;
       --modal-backdrop: rgba(0, 0, 0, 0.7);
-      --logo-bg: #15181e;
-      --logo-spine: #1b1f27;
-      --logo-divider: rgba(255, 255, 255, 0.08);
-      --logo-stroke: #eef0f4;
-      --logo-bar: #a1a8b3;
-      --logo-tag: #2a3140;
+      --logo-bg: #14161b;
+      --logo-spine: #1a1d24;
+      --logo-divider: #23262f;
+      --logo-stroke: #f3f4f6;
+      --logo-bar: #d1d5db;
+      --logo-tag: #21242d;
       color-scheme: dark;
     }
     :root[data-theme="midnight"] {
-      --bg: #090e1a;
-      --sidebar: #0f172a;
-      --surface: #0f172a;
-      --surface-2: #090e1a;
-      --surface-elevated: #162038;
-      --surface-hover: #1d2a48;
+      --bg: #0b1120;
+      --sidebar: #0d1527;
+      --surface: #111a2e;
+      --surface-2: #0b1120;
+      --surface-elevated: #16213a;
+      --surface-hover: #1d2a47;
       --pinned-row: rgba(245, 158, 11, 0.08);
-      --border: rgba(148, 163, 184, 0.12);
-      --border-strong: rgba(148, 163, 184, 0.22);
-      --text: #e8edf7;
-      --text-muted: #98a6c0;
-      --text-dim: #667594;
+      --border: #1f2e4a;
+      --border-strong: #293c60;
+      --text: #e2e8f0;
+      --text-muted: #cbd5e1;
+      --text-dim: #64748b;
       --primary: #3b82f6;
       --primary-hover: #2563eb;
       --amber: #f59e0b;
@@ -58,26 +58,110 @@
       --danger-bg: rgba(248, 113, 113, 0.1);
       --success: #34d399;
       --modal-backdrop: rgba(0, 0, 0, 0.72);
-      --logo-bg: #0f172a;
-      --logo-spine: #162038;
-      --logo-divider: rgba(148, 163, 184, 0.16);
-      --logo-stroke: #e8edf7;
-      --logo-bar: #98a6c0;
-      --logo-tag: #253352;
+      --logo-bg: #111a2e;
+      --logo-spine: #16213a;
+      --logo-divider: #1f2e4a;
+      --logo-stroke: #e2e8f0;
+      --logo-bar: #cbd5e1;
+      --logo-tag: #1d2a47;
+      color-scheme: dark;
+    }
+    :root[data-theme="forest"] {
+      --bg: #0b1411;
+      --sidebar: #0d1813;
+      --surface: #111e18;
+      --surface-2: #0b1411;
+      --surface-elevated: #162820;
+      --surface-hover: #1c3228;
+      --pinned-row: rgba(245, 158, 11, 0.08);
+      --border: #1d352a;
+      --border-strong: #284839;
+      --text: #ecfdf5;
+      --text-muted: #d1fae5;
+      --text-dim: #6ee7b7;
+      --primary: #22c55e;
+      --primary-hover: #15803d;
+      --amber: #f59e0b;
+      --danger: #f87171;
+      --danger-bg: rgba(248, 113, 113, 0.1);
+      --success: #4ade80;
+      --modal-backdrop: rgba(0, 0, 0, 0.72);
+      --logo-bg: #111e18;
+      --logo-spine: #162820;
+      --logo-divider: #1d352a;
+      --logo-stroke: #ecfdf5;
+      --logo-bar: #d1fae5;
+      --logo-tag: #1c3228;
+      color-scheme: dark;
+    }
+    :root[data-theme="royal"] {
+      --bg: #130e20;
+      --sidebar: #151024;
+      --surface: #1a132c;
+      --surface-2: #130e20;
+      --surface-elevated: #221938;
+      --surface-hover: #2c2147;
+      --pinned-row: rgba(245, 158, 11, 0.08);
+      --border: #2f244d;
+      --border-strong: #3f3166;
+      --text: #f3e8ff;
+      --text-muted: #e9d5ff;
+      --text-dim: #a78bfa;
+      --primary: #a855f7;
+      --primary-hover: #7e22ce;
+      --amber: #f59e0b;
+      --danger: #f87171;
+      --danger-bg: rgba(248, 113, 113, 0.1);
+      --success: #34d399;
+      --modal-backdrop: rgba(0, 0, 0, 0.72);
+      --logo-bg: #1a132c;
+      --logo-spine: #221938;
+      --logo-divider: #2f244d;
+      --logo-stroke: #f3e8ff;
+      --logo-bar: #e9d5ff;
+      --logo-tag: #2c2147;
+      color-scheme: dark;
+    }
+    :root[data-theme="warm"] {
+      --bg: #16110e;
+      --sidebar: #181310;
+      --surface: #1f1814;
+      --surface-2: #16110e;
+      --surface-elevated: #28201a;
+      --surface-hover: #332922;
+      --pinned-row: rgba(245, 158, 11, 0.08);
+      --border: #362b22;
+      --border-strong: #47382b;
+      --text: #fef3c7;
+      --text-muted: #fde68a;
+      --text-dim: #b48a64;
+      --primary: #f59e0b;
+      --primary-hover: #b45309;
+      --amber: #fbbf24;
+      --danger: #f87171;
+      --danger-bg: rgba(248, 113, 113, 0.1);
+      --success: #4ade80;
+      --modal-backdrop: rgba(0, 0, 0, 0.72);
+      --logo-bg: #1f1814;
+      --logo-spine: #28201a;
+      --logo-divider: #362b22;
+      --logo-stroke: #fef3c7;
+      --logo-bar: #fde68a;
+      --logo-tag: #332922;
       color-scheme: dark;
     }
     :root[data-theme="light"] {
-      --bg: #f5f5f4;
-      --sidebar: #ffffff;
+      --bg: #f4f4f6;
+      --sidebar: #fafafa;
       --surface: #ffffff;
-      --surface-2: #f5f5f4;
-      --surface-elevated: #f0f0ee;
-      --surface-hover: #e7e5e4;
+      --surface-2: #f4f4f6;
+      --surface-elevated: #f1f2f5;
+      --surface-hover: #e8eaef;
       --pinned-row: rgba(217, 119, 6, 0.07);
-      --border: rgba(15, 23, 42, 0.09);
-      --border-strong: rgba(15, 23, 42, 0.16);
+      --border: #e2e4ea;
+      --border-strong: #d4d7df;
       --text: #18181b;
-      --text-muted: #52525b;
+      --text-muted: #3f3f46;
       --text-dim: #71717a;
       --primary: #2563eb;
       --primary-hover: #1d4ed8;
@@ -255,13 +339,131 @@
       border: 1px solid var(--border);
       background: var(--surface);
       color: var(--text);
-      transition: background 0.15s, border-color 0.15s, opacity 0.15s;
+      transition: background 0.15s, border-color 0.15s, opacity 0.15s, transform 0.12s cubic-bezier(.34,1.56,.64,1);
       white-space: nowrap;
     }
     .btn:hover { background: var(--surface-hover); border-color: var(--border-strong); }
-    .btn:disabled { opacity: 0.55; cursor: not-allowed; }
+    .btn:active:not(:disabled) { transform: scale(.95); }
+    .btn:disabled { opacity: 0.42; cursor: not-allowed; }
     .btn-primary { background: var(--primary); border-color: var(--primary); color: #fff; }
     .btn-primary:hover:not(:disabled) { background: var(--primary-hover); border-color: var(--primary-hover); }
+    .btn-add-log .plus-glyph { display: inline-block; transition: transform 0.22s cubic-bezier(.22,1,.36,1); font-weight: 700; font-size: 15px; line-height: 1; }
+    .btn-add-log:hover .plus-glyph { transform: rotate(90deg); }
+    .btn-danger svg { transition: transform 0.18s cubic-bezier(.22,1,.36,1); }
+    .btn-danger:hover:not(:disabled) svg { transform: rotate(-8deg) scale(1.06); }
+    @keyframes animCopySnap {
+      0% { transform: translateX(-3px) scale(.94); }
+      50% { transform: translateX(1px) scale(1.04); }
+      100% { transform: translateX(0) scale(1); }
+    }
+    @keyframes checkDraw { from { stroke-dashoffset: 20; } to { stroke-dashoffset: 0; } }
+    @keyframes animPinTack {
+      0% { transform: translateY(-5px) rotate(-18deg) scale(.9); }
+      55% { transform: translateY(2px) rotate(2deg) scale(1.1); }
+      100% { transform: translateY(0) rotate(0deg) scale(1); }
+    }
+    @keyframes animPinLift {
+      0% { transform: translateY(2px) scale(.95); }
+      50% { transform: translateY(-4px) rotate(8deg) scale(1.05); }
+      100% { transform: translateY(0) rotate(0deg) scale(1); }
+    }
+    @keyframes animFolderSlide {
+      0% { transform: translateX(-7px) scale(.92); opacity: .6; }
+      60% { transform: translateX(2px) scale(1.05); opacity: 1; }
+      100% { transform: translateX(0) scale(1); opacity: 1; }
+    }
+    @keyframes animTagStamp {
+      0% { transform: rotate(-20deg) scale(.8); }
+      55% { transform: rotate(7deg) scale(1.14); }
+      100% { transform: rotate(0deg) scale(1); }
+    }
+    @keyframes animExportDrop {
+      0% { transform: translateY(-6px); opacity: .5; }
+      60% { transform: translateY(2px); opacity: 1; }
+      100% { transform: translateY(0); opacity: 1; }
+    }
+    @keyframes animRefreshFinish {
+      0% { transform: rotate(-45deg) scale(.92); }
+      60% { transform: rotate(12deg) scale(1.08); }
+      100% { transform: rotate(0deg) scale(1); }
+    }
+    .btn.btn-feedback-ok,
+    .btn.btn-feedback-copy,
+    .btn.btn-feedback-pin,
+    .btn.btn-feedback-unpin,
+    .btn.btn-feedback-category,
+    .btn.btn-feedback-tag,
+    .btn.btn-feedback-export { opacity: 1 !important; }
+    .btn.btn-feedback-ok,
+    .btn.btn-feedback-copy {
+      animation: animCopySnap .3s cubic-bezier(.22,1,.36,1);
+      background: rgba(16,185,129,.14) !important;
+      border-color: rgba(16,185,129,.45) !important;
+      color: #34d399 !important;
+    }
+    .btn.btn-feedback-ok svg,
+    .btn.btn-feedback-copy svg {
+      stroke-dasharray: 20;
+      animation: checkDraw .26s ease forwards;
+    }
+    .btn.btn-feedback-pin {
+      background: rgba(245,158,11,.15) !important;
+      border-color: rgba(245,158,11,.5) !important;
+      color: #fbbf24 !important;
+    }
+    .btn.btn-feedback-pin svg { animation: animPinTack .36s cubic-bezier(.22,1,.36,1); }
+    .btn.btn-feedback-unpin {
+      background: var(--surface-elevated) !important;
+      border-color: var(--border-strong) !important;
+      color: var(--text) !important;
+    }
+    .btn.btn-feedback-unpin svg { animation: animPinLift .34s cubic-bezier(.22,1,.36,1); }
+    .btn.btn-feedback-category {
+      background: rgba(59,130,246,.14) !important;
+      border-color: rgba(59,130,246,.48) !important;
+      color: #60a5fa !important;
+    }
+    .btn.btn-feedback-category svg { animation: animFolderSlide .34s cubic-bezier(.22,1,.36,1); }
+    .btn.btn-feedback-tag {
+      background: rgba(139,92,246,.15) !important;
+      border-color: rgba(139,92,246,.48) !important;
+      color: #a78bfa !important;
+    }
+    .btn.btn-feedback-tag svg { animation: animTagStamp .36s cubic-bezier(.22,1,.36,1); }
+    .btn.btn-feedback-export {
+      background: rgba(6,182,212,.14) !important;
+      border-color: rgba(6,182,212,.48) !important;
+      color: #22d3ee !important;
+    }
+    .btn.btn-feedback-export svg { animation: animExportDrop .34s cubic-bezier(.22,1,.36,1); }
+    :root[data-theme="light"] .btn.btn-feedback-ok,
+    :root[data-theme="light"] .btn.btn-feedback-copy {
+      background: rgba(5,150,105,.12) !important;
+      border-color: rgba(5,150,105,.45) !important;
+      color: #059669 !important;
+    }
+    :root[data-theme="light"] .btn.btn-feedback-pin {
+      background: rgba(217,119,6,.12) !important;
+      border-color: rgba(217,119,6,.45) !important;
+      color: #d97706 !important;
+    }
+    :root[data-theme="light"] .btn.btn-feedback-category {
+      background: rgba(37,99,235,.10) !important;
+      border-color: rgba(37,99,235,.42) !important;
+      color: #2563eb !important;
+    }
+    :root[data-theme="light"] .btn.btn-feedback-tag {
+      background: rgba(124,58,237,.10) !important;
+      border-color: rgba(124,58,237,.42) !important;
+      color: #7c3aed !important;
+    }
+    :root[data-theme="light"] .btn.btn-feedback-export {
+      background: rgba(8,145,178,.10) !important;
+      border-color: rgba(8,145,178,.42) !important;
+      color: #0891b2 !important;
+    }
+    .refresh-btn.spinning svg { animation: spin .75s linear infinite; }
+    .refresh-btn.refresh-done svg { animation: animRefreshFinish .42s cubic-bezier(.22,1,.36,1); }
     .spinner {
       width: 13px;
       height: 13px;
@@ -425,18 +627,137 @@
     }
 
     /* Bulk Bar */
+    @keyframes bulkReveal {
+      from { opacity: 0; transform: translateY(-4px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
     .bulk-bar {
       display: none;
       align-items: center;
       justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
       background: var(--surface);
-      border: 1px solid var(--primary);
+      border: 1px solid var(--border-strong);
       border-radius: 10px;
-      padding: 10px 14px;
+      padding: 9px 14px;
       margin-bottom: 12px;
-      font-size: 0.84rem;
+      font-size: 13px;
+      animation: bulkReveal .18s cubic-bezier(.22,1,.36,1);
     }
     .bulk-bar.show { display: flex; }
+    .bulk-bar-left { display: flex; align-items: center; gap: 10px; flex-shrink: 0; }
+    .bulk-count-txt {
+      font-family: 'JetBrains Mono', ui-monospace, monospace;
+      font-size: 12.5px;
+      color: var(--text);
+      font-weight: 500;
+      font-variant-numeric: tabular-nums;
+    }
+    .bulk-clear-link {
+      padding: 2px 4px;
+      background: transparent;
+      border: none;
+      border-radius: 4px;
+      color: var(--text-dim);
+      font-size: 12.5px;
+      font-family: inherit;
+      text-decoration: underline;
+      text-underline-offset: 3px;
+      cursor: pointer;
+      transition: color .14s ease, transform .12s ease;
+    }
+    .bulk-clear-link:hover { color: var(--text); }
+    .bulk-clear-link:active { transform: scale(.95); }
+    .bulk-bar-actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+    .bulk-bar .btn-sm { height: 30px; padding: 0 10px; font-size: 12.5px; border-radius: 7px; gap: 5px; }
+    .bulk-divider { width: 1px; height: 18px; background: var(--border-strong); margin: 0 2px; flex-shrink: 0; }
+    .bulk-pop-wrap { position: relative; display: inline-flex; }
+    .bulk-trigger-btn .chev { opacity: .65; transition: transform .15s ease; }
+    .bulk-trigger-btn[aria-expanded="true"] { background: var(--surface-hover); border-color: var(--border-strong); color: var(--text); }
+    .bulk-trigger-btn[aria-expanded="true"] .chev { transform: rotate(180deg); }
+    .bulk-popover {
+      position: absolute;
+      top: calc(100% + 6px);
+      inset-inline-start: 0;
+      min-width: 190px;
+      max-width: 260px;
+      background: var(--surface);
+      border: 1px solid var(--border-strong);
+      border-radius: 9px;
+      padding: 6px;
+      box-shadow: 0 14px 34px rgba(0, 0, 0, 0.45);
+      z-index: 95;
+      display: none;
+    }
+    .bulk-popover.align-right { inset-inline-start: auto; inset-inline-end: 0; }
+    .bulk-popover.open { display: block; animation: bulkReveal .14s ease; }
+    .bulk-pop-item {
+      width: 100%;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 7px 9px;
+      border: none;
+      background: transparent;
+      color: var(--text-muted);
+      font-size: 12.5px;
+      font-family: inherit;
+      border-radius: 6px;
+      cursor: pointer;
+      text-align: start;
+    }
+    .bulk-pop-item:hover { background: var(--surface-hover); color: var(--text); }
+    .bulk-tag-pop { width: 238px; max-width: 250px; padding: 8px; }
+    .bulk-tag-quick-wrap {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 5px;
+      margin-top: 8px;
+      padding-top: 8px;
+      border-top: 1px solid var(--border);
+      max-height: 110px;
+      overflow-y: auto;
+    }
+    .bulk-tag-quick-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 3px;
+      background: var(--surface-elevated);
+      border: 1px solid var(--border);
+      color: var(--text-muted);
+      padding: 2px 7px;
+      border-radius: 5px;
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 11.5px;
+      cursor: pointer;
+    }
+    .bulk-tag-quick-chip:hover { background: var(--surface-hover); border-color: var(--border-strong); color: var(--text); }
+    .taxonomy-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 9px 12px;
+      border-bottom: 1px solid var(--border);
+      transition: background 0.12s;
+    }
+    .taxonomy-row:last-child { border-bottom: none; }
+    .taxonomy-row:hover { background: var(--surface-hover); }
+    .icon-action-btn {
+      width: 28px;
+      height: 28px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      border-radius: 6px;
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--text-muted);
+      cursor: pointer;
+      transition: background 0.12s, color 0.12s, border-color 0.12s;
+    }
+    .icon-action-btn:hover { background: var(--surface-elevated); border-color: var(--border); color: var(--text); }
+    .icon-action-btn.danger:hover { background: var(--danger-bg); border-color: rgba(239,68,68,0.3); color: var(--danger); }
 
     /* Table Card */
     .table-card {
@@ -449,16 +770,16 @@
     table { width: 100%; border-collapse: collapse; table-layout: fixed; }
     th {
       text-align: start;
-      font-size: 0.75rem;
+      font-size: 11.5px;
       font-weight: 600;
       color: var(--text-muted);
-      background: var(--surface-elevated);
-      padding: 10px 14px;
+      background: transparent;
+      padding: 11px 12px;
       border-bottom: 1px solid var(--border);
       white-space: nowrap;
     }
     td {
-      padding: 10px 14px;
+      padding: 11px 12px;
       border-bottom: 1px solid var(--border);
       font-size: 0.84rem;
       vertical-align: middle;
@@ -479,6 +800,7 @@
       max-width: 560px;
       width: 48%;
       cursor: pointer;
+      unicode-bidi: plaintext;
     }
     .msg-text {
       white-space: nowrap;
@@ -496,7 +818,8 @@
     }
     .tags-cell {
       display: flex;
-      flex-wrap: wrap;
+      flex-wrap: nowrap;
+      overflow: hidden;
       align-items: center;
       gap: 10px;
     }
@@ -647,6 +970,7 @@
       position: fixed;
       inset: 0;
       background: var(--modal-backdrop);
+      backdrop-filter: blur(2px);
       display: none;
       align-items: center;
       justify-content: center;
@@ -936,12 +1260,12 @@
       </div>
 
       <div class="topbar-actions">
-        <button class="btn btn-primary" onclick="openLogModal()">
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M12 5v14"/><path d="M5 12h14"/></svg>
+        <button class="btn btn-primary btn-add-log" onclick="openLogModal()">
+          <span class="plus-glyph">+</span>
           <span data-i18n="addLog">Add Log</span>
         </button>
 
-        <button class="btn" id="refreshBtn" onclick="manualRefresh()" title="Refresh logs">
+        <button class="btn refresh-btn" id="refreshBtn" onclick="manualRefresh()" title="Refresh logs">
           <svg id="refreshIcon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/></svg>
           <span class="hide-sm" data-i18n="refresh">Refresh</span>
         </button>
@@ -978,26 +1302,67 @@
           </button>
         </div>
 
-        <div class="bulk-bar" id="bulkBar" style="flex-wrap:wrap;gap:10px">
-          <div style="display:flex;align-items:center;gap:10px">
-            <span class="mono" style="font-weight:600" id="bulkCount">0 selected</span>
-            <button class="btn btn-sm" onclick="clearSelection()">Clear</button>
+        <div class="bulk-bar" id="bulkBar">
+          <div class="bulk-bar-left">
+            <span class="bulk-count-txt" id="bulkCount"><strong>0</strong> selected</span>
+            <button type="button" class="bulk-clear-link" onclick="clearSelection()">Clear</button>
           </div>
-          <div style="display:flex;flex-wrap:wrap;align-items:center;gap:6px">
-            <button class="btn btn-sm" onclick="runBulkAction('pin')">Pin</button>
-            <button class="btn btn-sm" onclick="runBulkAction('unpin')">Unpin</button>
-            <select class="filter-select" id="bulkCatSel" style="padding:4px 8px;font-size:0.78rem" onchange="onBulkCategoryChange(this)">
-              <option value="">Move category…</option>
-              <option value="__none__">Uncategorized</option>
-            </select>
-            <form style="display:inline-flex;gap:4px" onsubmit="event.preventDefault(); onBulkAddTag()">
-              <input type="text" id="bulkTagInput" placeholder="+ tag" style="width:92px;background:var(--surface-2);border:1px solid var(--border);color:var(--text);padding:4px 8px;border-radius:7px;font-size:0.78rem">
-              <button class="btn btn-sm" type="submit">Add tag</button>
-            </form>
-            <button class="btn btn-sm" id="bulkCopyJsonBtn" onclick="copySelectedJSON()">Copy JSON</button>
-            <button class="btn btn-sm" onclick="exportSelectedJSON()">Export JSON</button>
-            <button class="btn btn-sm" onclick="exportSelectedCSV()">Export CSV</button>
-            <button class="btn btn-sm btn-danger" onclick="bulkDelete()">Delete</button>
+          <div class="bulk-bar-actions">
+            <button type="button" class="btn btn-sm" id="bulkPinToggleBtn" onclick="toggleBulkPin()">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/></svg>
+              <span id="bulkPinLabel">Pin</span>
+            </button>
+            <div class="bulk-pop-wrap">
+              <button type="button" class="btn btn-sm bulk-trigger-btn" id="bulkCatBtn" aria-expanded="false" onclick="toggleBulkPopover('bulkCatPop', 'bulkCatBtn')">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></svg>
+                <span>Category</span>
+                <svg class="chev" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="m6 9 6 6 6-6"/></svg>
+              </button>
+              <div class="bulk-popover" id="bulkCatPop">
+                <div id="bulkCatPopList"></div>
+              </div>
+            </div>
+            <div class="bulk-pop-wrap">
+              <button type="button" class="btn btn-sm bulk-trigger-btn" id="bulkTagBtn" aria-expanded="false" onclick="toggleBulkPopover('bulkTagPop', 'bulkTagBtn')">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="4" x2="20" y1="9" y2="9"/><line x1="4" x2="20" y1="15" y2="15"/><line x1="10" x2="8" y1="3" y2="21"/><line x1="16" x2="14" y1="3" y2="21"/></svg>
+                <span>Tag</span>
+                <svg class="chev" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="m6 9 6 6 6-6"/></svg>
+              </button>
+              <div class="bulk-popover bulk-tag-pop" id="bulkTagPop">
+                <form style="display:flex;align-items:center;gap:6px" onsubmit="event.preventDefault(); onBulkAddTag()">
+                  <input type="text" id="bulkTagInput" placeholder="Tag name..." style="flex:1;min-width:0;height:30px;background:var(--bg);border:1px solid var(--border-strong);color:var(--text);padding:0 9px;border-radius:7px;font-size:12.5px;outline:none">
+                  <button class="btn btn-sm btn-primary" type="submit">Add</button>
+                </form>
+                <div class="bulk-tag-quick-wrap" id="bulkTagQuick"></div>
+              </div>
+            </div>
+            <span class="bulk-divider" aria-hidden="true"></span>
+            <button type="button" class="btn btn-sm" id="bulkCopyJsonBtn" onclick="copySelectedJSON()">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>
+              <span>Copy JSON</span>
+            </button>
+            <div class="bulk-pop-wrap">
+              <button type="button" class="btn btn-sm bulk-trigger-btn" id="bulkExportBtn" aria-expanded="false" onclick="toggleBulkPopover('bulkExportPop', 'bulkExportBtn')">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/></svg>
+                <span>Export</span>
+                <svg class="chev" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="m6 9 6 6 6-6"/></svg>
+              </button>
+              <div class="bulk-popover align-right" id="bulkExportPop" style="min-width:154px">
+                <button type="button" class="bulk-pop-item" onclick="closeBulkPopovers(); exportSelectedJSON(); flashBtnFeedback('bulkExportBtn', 'btn-feedback-export')">
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
+                  <span>Export JSON</span>
+                </button>
+                <button type="button" class="bulk-pop-item" onclick="closeBulkPopovers(); exportSelectedCSV(); flashBtnFeedback('bulkExportBtn', 'btn-feedback-export')">
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="8" x2="16" y1="13" y2="13"/><line x1="8" x2="16" y1="17" y2="17"/></svg>
+                  <span>Export CSV</span>
+                </button>
+              </div>
+            </div>
+            <span class="bulk-divider" aria-hidden="true"></span>
+            <button type="button" class="btn btn-sm btn-danger" onclick="bulkDelete()">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></svg>
+              <span>Delete</span>
+            </button>
           </div>
         </div>
 
@@ -1006,13 +1371,13 @@
             <table>
               <thead>
                 <tr>
-                  <th style="width:38px"><input type="checkbox" id="selectAllChk" onchange="toggleSelectAll(this.checked)"></th>
-                  <th style="width:38px"></th>
-                  <th style="width:150px" data-i18n="category">Category</th>
+                  <th style="width:36px"><input type="checkbox" id="selectAllChk" onchange="toggleSelectAll(this.checked)"></th>
+                  <th style="width:28px"></th>
+                  <th style="width:116px" data-i18n="category">Category</th>
                   <th data-i18n="message">Message</th>
-                  <th style="width:190px" data-i18n="tags">Tags</th>
-                  <th style="width:105px" data-i18n="time">Time</th>
-                  <th style="width:64px;text-align:end" data-i18n="actions">Actions</th>
+                  <th style="width:148px" data-i18n="tags">Tags</th>
+                  <th style="width:84px" data-i18n="time">Time</th>
+                  <th style="width:56px;text-align:end" data-i18n="actions">Actions</th>
                 </tr>
               </thead>
               <tbody id="logsTbody"></tbody>
@@ -1214,7 +1579,7 @@
 
   <!-- Workspace Settings Modal -->
   <div class="modal-backdrop" id="settingsModal">
-    <div class="modal" style="max-width:640px">
+    <div class="modal" style="max-width:700px">
       <div class="modal-head">
         <h2>Workspace Settings</h2>
         <button class="icon-btn" onclick="closeModal('settingsModal')">&times;</button>
@@ -1250,15 +1615,27 @@
           <label>Appearance theme</label>
           <div class="theme-grid">
             <button type="button" class="theme-card" id="themeDarkBtn" onclick="setTheme('dark')">
-              <div class="theme-swatch" style="background:#0f1115"></div>
+              <div class="theme-swatch" style="background:#0f1014"></div>
               <div class="theme-name">Graphite</div>
             </button>
             <button type="button" class="theme-card" id="themeMidnightBtn" onclick="setTheme('midnight')">
-              <div class="theme-swatch" style="background:#0f172a"></div>
+              <div class="theme-swatch" style="background:#0b1120"></div>
               <div class="theme-name">Midnight</div>
             </button>
+            <button type="button" class="theme-card" id="themeForestBtn" onclick="setTheme('forest')">
+              <div class="theme-swatch" style="background:#0b1411"></div>
+              <div class="theme-name">Forest</div>
+            </button>
+            <button type="button" class="theme-card" id="themeRoyalBtn" onclick="setTheme('royal')">
+              <div class="theme-swatch" style="background:#130e20"></div>
+              <div class="theme-name">Royal</div>
+            </button>
+            <button type="button" class="theme-card" id="themeWarmBtn" onclick="setTheme('warm')">
+              <div class="theme-swatch" style="background:#16110e"></div>
+              <div class="theme-name">Warm</div>
+            </button>
             <button type="button" class="theme-card" id="themeLightBtn" onclick="setTheme('light')">
-              <div class="theme-swatch" style="background:#f5f5f4"></div>
+              <div class="theme-swatch" style="background:#f4f4f6"></div>
               <div class="theme-name">Light</div>
             </button>
           </div>
@@ -1406,7 +1783,7 @@
         elEn.classList.toggle('active', lang === 'en');
         elFa.classList.toggle('active', lang === 'fa');
       }
-      ['dark', 'midnight', 'light'].forEach(th => {
+      ['dark', 'midnight', 'forest', 'royal', 'warm', 'light'].forEach(th => {
         const b = document.getElementById('theme' + th.charAt(0).toUpperCase() + th.slice(1) + 'Btn');
         if (b) b.classList.toggle('active', theme === th);
       });
@@ -1424,7 +1801,7 @@
     }
     function toggleLang() { setLang(lang === 'en' ? 'fa' : 'en'); }
     function toggleTheme() {
-      const order = ['dark', 'midnight', 'light'];
+      const order = ['dark', 'midnight', 'forest', 'royal', 'warm', 'light'];
       setTheme(order[(order.indexOf(theme) + 1) % order.length]);
     }
 
@@ -1624,25 +2001,29 @@
         `).join('');
       }
 
-      const bulkCat = document.getElementById('bulkCatSel');
-      if (bulkCat) {
-        bulkCat.innerHTML = '<option value="">Move category…</option><option value="__none__">Uncategorized</option>';
+      const bulkCatList = document.getElementById('bulkCatPopList');
+      if (bulkCatList) {
+        bulkCatList.innerHTML = `<button type="button" class="bulk-pop-item" onclick="selectBulkCategory(null)"><span class="dot" style="background:var(--text-dim)"></span><span>Uncategorized</span></button>` +
+          state.categories.map(c => `<button type="button" class="bulk-pop-item" onclick="selectBulkCategory('${c.id}')"><span class="dot" style="background:${esc(c.color)}"></span><span>${esc(c.name)}</span></button>`).join('');
       }
       state.categories.forEach(c => {
         sel.insertAdjacentHTML('beforeend', `<option value="${c.id}">${esc(c.name)}</option>`);
         logSel.insertAdjacentHTML('beforeend', `<option value="${c.id}">${esc(c.name)}</option>`);
-        if (bulkCat) bulkCat.insertAdjacentHTML('beforeend', `<option value="${c.id}">${esc(c.name)}</option>`);
       });
       sel.value = curFilter;
 
       const sCatList = document.getElementById('settingsCatList');
       if (sCatList) {
         sCatList.innerHTML = state.categories.length ? state.categories.map(c => `
-          <div style="display:flex;align-items:center;justify-content:space-between;padding:9px 12px;border-bottom:1px solid var(--border)">
+          <div class="taxonomy-row">
             <span class="cat-pill"><span class="dot" style="background:${esc(c.color)}"></span>${esc(c.name)} <span class="sb-count">(${c.log_count || 0})</span></span>
-            <div style="display:flex;gap:6px">
-              <button class="btn btn-sm" onclick="openCategoryModal('${c.id}')">Edit</button>
-              <button class="btn btn-sm btn-danger" onclick="deleteCategoryDirect('${c.id}', '${esc(c.name)}')">Delete</button>
+            <div style="display:flex;gap:4px">
+              <button type="button" class="icon-action-btn" onclick="openCategoryModal('${c.id}')" title="Edit">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/></svg>
+              </button>
+              <button type="button" class="icon-action-btn danger" onclick="deleteCategoryDirect('${c.id}', '${esc(c.name)}')" title="Delete">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></svg>
+              </button>
             </div>
           </div>
         `).join('') : '<div style="padding:12px;font-size:0.82rem;color:var(--text-dim)">No categories yet.</div>';
@@ -1681,14 +2062,26 @@
       const sTagList = document.getElementById('settingsTagList');
       if (sTagList) {
         sTagList.innerHTML = state.tags.length ? state.tags.map(t => `
-          <div style="display:flex;align-items:center;justify-content:space-between;padding:9px 12px;border-bottom:1px solid var(--border)">
+          <div class="taxonomy-row">
             <span class="mono" style="font-size:0.84rem"><span style="color:${esc(t.color)};font-weight:700">#</span>${esc(t.name)} <span class="sb-count">(${t.log_count || 0})</span></span>
-            <div style="display:flex;gap:6px">
-              <button class="btn btn-sm" onclick="openTagModal('${t.id}')">Edit</button>
-              <button class="btn btn-sm btn-danger" onclick="deleteTagDirect('${t.id}', '${esc(t.name)}')">Delete</button>
+            <div style="display:flex;gap:4px">
+              <button type="button" class="icon-action-btn" onclick="openTagModal('${t.id}')" title="Edit">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/></svg>
+              </button>
+              <button type="button" class="icon-action-btn danger" onclick="deleteTagDirect('${t.id}', '${esc(t.name)}')" title="Delete">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></svg>
+              </button>
             </div>
           </div>
         `).join('') : '<div style="padding:12px;font-size:0.82rem;color:var(--text-dim)">No tags yet.</div>';
+      }
+      const bulkTagQuick = document.getElementById('bulkTagQuick');
+      if (bulkTagQuick) {
+        bulkTagQuick.innerHTML = state.tags.slice(0, 8).map(t => `
+          <button type="button" class="bulk-tag-quick-chip" onclick="onBulkAddTag('${esc(t.name)}')">
+            <span style="color:${esc(t.color)};font-weight:700">#</span>${esc(t.name)}
+          </button>
+        `).join('');
       }
     }
 
@@ -1891,8 +2284,45 @@
     function clearSelection() { state.selected.clear(); document.getElementById('selectAllChk').checked = false; renderLogs(); updateBulkBar(); }
     function updateBulkBar() {
       const bar = document.getElementById('bulkBar');
-      document.getElementById('bulkCount').textContent = `${state.selected.size} selected`;
+      document.getElementById('bulkCount').innerHTML = `<strong>${state.selected.size}</strong> selected`;
+      const sel = getSelectedLogs();
+      const allPinned = sel.length > 0 && sel.every(l => l.pinned);
+      const pinLbl = document.getElementById('bulkPinLabel');
+      if (pinLbl) pinLbl.textContent = allPinned ? 'Unpin' : 'Pin';
       bar.classList.toggle('show', state.selected.size > 0);
+    }
+    function toggleBulkPin() {
+      const sel = getSelectedLogs();
+      const allPinned = sel.length > 0 && sel.every(l => l.pinned);
+      runBulkAction(allPinned ? 'unpin' : 'pin');
+    }
+    function flashBtnFeedback(id, cls, duration = 900) {
+      const btn = document.getElementById(id);
+      if (!btn) return;
+      btn.classList.remove(cls);
+      void btn.offsetWidth;
+      btn.classList.add(cls);
+      clearTimeout(btn._fbTimer);
+      btn._fbTimer = setTimeout(() => btn.classList.remove(cls), duration);
+    }
+    function toggleBulkPopover(id, btnId) {
+      const pop = document.getElementById(id);
+      if (!pop) return;
+      const wasOpen = pop.classList.contains('open');
+      closeBulkPopovers();
+      if (!wasOpen) {
+        pop.classList.add('open');
+        const btn = btnId ? document.getElementById(btnId) : null;
+        if (btn) btn.setAttribute('aria-expanded', 'true');
+        if (id === 'bulkTagPop') {
+          const inp = document.getElementById('bulkTagInput');
+          if (inp) setTimeout(() => inp.focus(), 20);
+        }
+      }
+    }
+    function closeBulkPopovers() {
+      document.querySelectorAll('.bulk-popover.open').forEach(p => p.classList.remove('open'));
+      document.querySelectorAll('.bulk-trigger-btn[aria-expanded="true"]').forEach(b => b.setAttribute('aria-expanded', 'false'));
     }
     async function runBulkAction(action, extra = {}) {
       const ids = Array.from(state.selected);
@@ -1902,21 +2332,24 @@
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ ids, action, ...extra })
       });
+      if (action === 'pin') flashBtnFeedback('bulkPinToggleBtn', 'btn-feedback-pin');
+      else if (action === 'unpin') flashBtnFeedback('bulkPinToggleBtn', 'btn-feedback-unpin');
+      else if (action === 'category') flashBtnFeedback('bulkCatBtn', 'btn-feedback-category');
+      else if (action === 'add_tag') flashBtnFeedback('bulkTagBtn', 'btn-feedback-tag');
       toast(`Updated ${res.affected || 0} logs`);
       if (action === 'delete') clearSelection();
       refreshSidebarAndData();
     }
-    function onBulkCategoryChange(sel) {
-      const val = sel.value;
-      sel.value = '';
-      if (!val) return;
-      runBulkAction('category', { category_id: val === '__none__' ? null : val });
+    function selectBulkCategory(catId) {
+      closeBulkPopovers();
+      runBulkAction('category', { category_id: catId });
     }
-    function onBulkAddTag() {
+    function onBulkAddTag(tagName) {
       const inp = document.getElementById('bulkTagInput');
-      const tag = inp.value.replace(/^#/, '').trim();
+      const tag = (tagName || (inp ? inp.value : '')).replace(/^#/, '').trim();
       if (!tag) return;
-      inp.value = '';
+      if (inp && !tagName) inp.value = '';
+      closeBulkPopovers();
       runBulkAction('add_tag', { tag });
     }
     function getSelectedLogs() {
@@ -1959,18 +2392,12 @@
       const ok = await writeToClipboard(jsonStr);
       if (!ok) return;
       if (btn) {
-        btn.style.transition = 'transform 0.15s ease, border-color 0.15s ease, color 0.15s ease';
-        btn.style.transform = 'scale(0.95)';
-        setTimeout(() => { btn.style.transform = 'scale(1)'; }, 90);
-        btn.style.borderColor = 'var(--success)';
-        btn.style.color = 'var(--success)';
+        if (!btn.dataset.origHtml) btn.dataset.origHtml = btn.innerHTML;
         btn.innerHTML = `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M20 6 9 17l-5-5"/></svg><span>Copied!</span>`;
+        flashBtnFeedback('bulkCopyJsonBtn', 'btn-feedback-copy', 1800);
         clearTimeout(btn._copyTimer);
         btn._copyTimer = setTimeout(() => {
-          btn.style.borderColor = '';
-          btn.style.color = '';
-          btn.style.transform = '';
-          btn.textContent = 'Copy JSON';
+          if (btn.dataset.origHtml) btn.innerHTML = btn.dataset.origHtml;
         }, 1800);
       }
     }
@@ -2574,13 +3001,16 @@
       closeMenus();
       if (!wasOpen) el.classList.add('open');
     }
-    function closeMenus() { document.querySelectorAll('.dropdown-menu').forEach(m => m.classList.remove('open')); }
+    function closeMenus() {
+      document.querySelectorAll('.dropdown-menu').forEach(m => m.classList.remove('open'));
+      closeBulkPopovers();
+    }
     function copyText(txt) {
       writeToClipboard(txt).then(ok => { if (ok) toast('Copied to clipboard'); });
     }
 
     document.addEventListener('click', (e) => {
-      if (!e.target.closest('.dropdown')) closeMenus();
+      if (!e.target.closest('.dropdown') && !e.target.closest('.bulk-pop-wrap')) closeMenus();
     });
     document.querySelectorAll('.modal-backdrop').forEach(backdrop => {
       backdrop.addEventListener('click', (e) => {
@@ -2610,13 +3040,14 @@
       }
     }
     async function manualRefresh() {
-      const icon = document.getElementById('refreshIcon');
-      if (icon) icon.style.animation = 'spin 0.7s linear infinite';
+      const btn = document.getElementById('refreshBtn');
+      if (btn) btn.classList.add('spinning');
       try {
         await silentRefresh();
+        if (btn) flashBtnFeedback('refreshBtn', 'refresh-done', 600);
         toast('Refreshed');
       } finally {
-        if (icon) icon.style.animation = '';
+        if (btn) btn.classList.remove('spinning');
       }
     }
     function handleTabReturn() {

@@ -108,10 +108,6 @@ jobs:
           path: dist
           merge-multiple: true
 
-      - name: Generate SHA-256 checksums
-        run: |
-          (cd dist && sha256sum * > checksums.txt)
-
       - name: Create GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
