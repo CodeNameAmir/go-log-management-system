@@ -1,0 +1,419 @@
+package api
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"math/big"
+	"net/http"
+	"net/url"
+	"strings"
+	"time"
+)
+
+const (
+	defaultTurnstileVerifyURL = "https://challenges.cloudflare.com/turnstile/v0/siteverify"
+	defaultResendAPIURL       = "https://api.resend.com/emails"
+	defaultOTPTTLMinutes      = 10
+)
+
+var knownRPCCodes = []string{
+	"EMAIL_NOT_VERIFIED",
+	"INVALID_USERNAME",
+	"INVALID_EMAIL",
+	"INVALID_PASSWORD",
+	"EMAIL_TAKEN",
+	"EMAIL_PENDING_VERIFICATION",
+	"USERNAME_TAKEN",
+	"RATE_LIMITED",
+	"OTP_COOLDOWN",
+	"INVALID_OTP",
+	"OTP_EXPIRED",
+	"OTP_LOCKED",
+	"INVALID_CREDENTIALS",
+}
+
+// RPCError represents a structured error returned by a Supabase PostgREST RPC call.
+type RPCError struct {
+	StatusCode int
+	Code       string
+	Message    string
+	Details    string
+	Hint       string
+}
+
+func (e *RPCError) Error() string {
+	if e.Code != "" && e.Message != "" {
+		return fmt.Sprintf("%s: %s", e.Code, e.Message)
+	}
+	if e.Message != "" {
+		return e.Message
+	}
+	return fmt.Sprintf("supabase rpc failed with status %d", e.StatusCode)
+}
+
+func extractRPCCode(msg string) string {
+	upper := strings.ToUpper(strings.TrimSpace(msg))
+	for _, code := range knownRPCCodes {
+		if upper == code || strings.HasPrefix(upper, code+":") || strings.Contains(upper, code) {
+			return code
+		}
+	}
+	return ""
+}
+
+// LoginRPCResult is the JSON payload returned by lb_login.
+type LoginRPCResult struct {
+	Token string `json:"token"`
+	User  struct {
+		ID                 string `json:"id"`
+		Username           string `json:"username"`
+		MustChangePassword bool   `json:"must_change_password"`
+	} `json:"user"`
+}
+
+// IssueOTPResult is the JSON payload returned by lb_issue_email_otp.
+type IssueOTPResult struct {
+	OK         bool   `json:"ok"`
+	ShouldSend bool   `json:"should_send"`
+	Username   string `json:"username"`
+	Email      string `json:"email"`
+	ExpiresAt  string `json:"expires_at"`
+}
+
+// VerifyEmailResult is the JSON payload returned by lb_verify_email.
+type VerifyEmailResult struct {
+	OK       bool   `json:"ok"`
+	Verified bool   `json:"verified"`
+	Code     string `json:"code"`
+	Message  string `json:"message"`
+}
+
+// SupabaseClient calls locked-down Supabase SECURITY DEFINER RPCs over HTTP.
+type SupabaseClient struct {
+	baseURL        string
+	anonKey        string
+	serviceRoleKey string
+	httpClient     *http.Client
+}
+
+// NewSupabaseClient constructs a SupabaseClient from environment configuration.
+func NewSupabaseClient(baseURL, anonKey, serviceRoleKey string) *SupabaseClient {
+	return &SupabaseClient{
+		baseURL:        strings.TrimRight(strings.TrimSpace(baseURL), "/"),
+		anonKey:        strings.TrimSpace(anonKey),
+		serviceRoleKey: strings.TrimSpace(serviceRoleKey),
+		httpClient:     &http.Client{Timeout: 15 * time.Second},
+	}
+}
+
+// Enabled reports whether public Supabase RPC calls can be made.
+func (c *SupabaseClient) Enabled() bool {
+	return c != nil && c.baseURL != "" && (c.anonKey != "" || c.serviceRoleKey != "")
+}
+
+// CanSignup reports whether privileged service_role RPC calls can be made.
+func (c *SupabaseClient) CanSignup() bool {
+	return c != nil && c.baseURL != "" && c.serviceRoleKey != ""
+}
+
+func (c *SupabaseClient) publicKey() string {
+	if c.anonKey != "" {
+		return c.anonKey
+	}
+	return c.serviceRoleKey
+}
+
+func (c *SupabaseClient) callRPC(ctx context.Context, fn, apiKey string, payload any, out any) error {
+	if c == nil || c.baseURL == "" || apiKey == "" {
+		return errors.New("supabase client is not configured")
+	}
+
+	bodyBytes, err := json.Marshal(payload)
+	if err != nil {
+		return fmt.Errorf("marshal rpc payload: %w", err)
+	}
+
+	endpoint := fmt.Sprintf("%s/rest/v1/rpc/%s", c.baseURL, url.PathEscape(fn))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(bodyBytes))
+	if err != nil {
+		return fmt.Errorf("create rpc request: %w", err)
+	}
+	req.Header.Set("apikey", apiKey)
+	req.Header.Set("Authorization", "Bearer "+apiKey)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json")
+
+	resp, err := c.httpClient.Do(req)
+	if err != nil {
+		return fmt.Errorf("supabase rpc %s: %w", fn, err)
+	}
+	defer resp.Body.Close()
+
+	respBody, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if err != nil {
+		return fmt.Errorf("read supabase rpc %s response: %w", fn, err)
+	}
+
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		var pgErr struct {
+			Code    string `json:"code"`
+			Message string `json:"message"`
+			Details string `json:"details"`
+			Hint    string `json:"hint"`
+			Error   string `json:"error"`
+			Msg     string `json:"msg"`
+		}
+		_ = json.Unmarshal(respBody, &pgErr)
+		msg := pgErr.Message
+		if msg == "" {
+			msg = pgErr.Error
+		}
+		if msg == "" {
+			msg = pgErr.Msg
+		}
+		if msg == "" {
+			msg = strings.TrimSpace(string(respBody))
+		}
+		appCode := extractRPCCode(msg)
+		if appCode == "" {
+			appCode = extractRPCCode(pgErr.Details)
+		}
+		if appCode == "" {
+			appCode = pgErr.Code
+		}
+		return &RPCError{
+			StatusCode: resp.StatusCode,
+			Code:       appCode,
+			Message:    msg,
+			Details:    pgErr.Details,
+			Hint:       pgErr.Hint,
+		}
+	}
+
+	if out != nil && len(bytes.TrimSpace(respBody)) > 0 {
+		if err := json.Unmarshal(respBody, out); err != nil {
+			return fmt.Errorf("decode supabase rpc %s response: %w", fn, err)
+		}
+	}
+	return nil
+}
+
+// Login authenticates a user by username or email via lb_login.
+func (c *SupabaseClient) Login(ctx context.Context, identifier, password string) (LoginRPCResult, error) {
+	var res LoginRPCResult
+	err := c.callRPC(ctx, "lb_login", c.publicKey(), map[string]any{
+		"p_username": identifier,
+		"p_password": password,
+	}, &res)
+	return res, err
+}
+
+// RegisterPendingUser creates an unverified user and stores the OTP hash via lb_register_pending_user.
+func (c *SupabaseClient) RegisterPendingUser(ctx context.Context, username, email, password, codeHash string, ttlMinutes int) error {
+	if ttlMinutes <= 0 {
+		ttlMinutes = defaultOTPTTLMinutes
+	}
+	return c.callRPC(ctx, "lb_register_pending_user", c.serviceRoleKey, map[string]any{
+		"p_username":    username,
+		"p_email":       email,
+		"p_password":    password,
+		"p_code_hash":   codeHash,
+		"p_ttl_minutes": ttlMinutes,
+	}, nil)
+}
+
+// IssueEmailOTP replaces the pending OTP hash and enforces cooldown/rate limits via lb_issue_email_otp.
+func (c *SupabaseClient) IssueEmailOTP(ctx context.Context, email, codeHash string, ttlMinutes int) (IssueOTPResult, error) {
+	if ttlMinutes <= 0 {
+		ttlMinutes = defaultOTPTTLMinutes
+	}
+	var res IssueOTPResult
+	err := c.callRPC(ctx, "lb_issue_email_otp", c.serviceRoleKey, map[string]any{
+		"p_email":       email,
+		"p_code_hash":   codeHash,
+		"p_ttl_minutes": ttlMinutes,
+	}, &res)
+	return res, err
+}
+
+// VerifyEmail verifies a 6-digit OTP code via lb_verify_email.
+func (c *SupabaseClient) VerifyEmail(ctx context.Context, email, code string) (VerifyEmailResult, error) {
+	var res VerifyEmailResult
+	err := c.callRPC(ctx, "lb_verify_email", c.publicKey(), map[string]any{
+		"p_email": email,
+		"p_code":  code,
+	}, &res)
+	return res, err
+}
+
+// TurnstileClient verifies Cloudflare Turnstile CAPTCHA tokens server-side.
+type TurnstileClient struct {
+	secretKey  string
+	verifyURL  string
+	httpClient *http.Client
+}
+
+// NewTurnstileClient constructs a TurnstileClient.
+func NewTurnstileClient(secretKey string) *TurnstileClient {
+	return &TurnstileClient{
+		secretKey:  strings.TrimSpace(secretKey),
+		verifyURL:  defaultTurnstileVerifyURL,
+		httpClient: &http.Client{Timeout: 10 * time.Second},
+	}
+}
+
+// Enabled reports whether Turnstile secret key is configured.
+func (c *TurnstileClient) Enabled() bool {
+	return c != nil && c.secretKey != ""
+}
+
+// Verify validates a Turnstile response token against Cloudflare siteverify.
+func (c *TurnstileClient) Verify(ctx context.Context, token, remoteIP string) error {
+	if !c.Enabled() {
+		return errors.New("turnstile is not configured")
+	}
+	token = strings.TrimSpace(token)
+	if token == "" {
+		return errors.New("turnstile token is required")
+	}
+
+	form := url.Values{}
+	form.Set("secret", c.secretKey)
+	form.Set("response", token)
+	if remoteIP = strings.TrimSpace(remoteIP); remoteIP != "" {
+		form.Set("remoteip", remoteIP)
+	}
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.verifyURL, strings.NewReader(form.Encode()))
+	if err != nil {
+		return fmt.Errorf("create turnstile request: %w", err)
+	}
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+
+	resp, err := c.httpClient.Do(req)
+	if err != nil {
+		return fmt.Errorf("turnstile verification request: %w", err)
+	}
+	defer resp.Body.Close()
+
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if err != nil {
+		return fmt.Errorf("read turnstile response: %w", err)
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return fmt.Errorf("turnstile verification failed with status %d", resp.StatusCode)
+	}
+
+	var result struct {
+		Success    bool     `json:"success"`
+		ErrorCodes []string `json:"error-codes"`
+	}
+	if err := json.Unmarshal(body, &result); err != nil {
+		return fmt.Errorf("decode turnstile response: %w", err)
+	}
+	if !result.Success {
+		if len(result.ErrorCodes) > 0 {
+			return fmt.Errorf("turnstile verification rejected (%s)", strings.Join(result.ErrorCodes, ", "))
+		}
+		return errors.New("turnstile verification rejected")
+	}
+	return nil
+}
+
+// ResendClient sends transactional emails via the Resend REST API.
+type ResendClient struct {
+	apiKey     string
+	fromEmail  string
+	apiURL     string
+	httpClient *http.Client
+}
+
+// NewResendClient constructs a ResendClient.
+func NewResendClient(apiKey, fromEmail string) *ResendClient {
+	return &ResendClient{
+		apiKey:     strings.TrimSpace(apiKey),
+		fromEmail:  strings.TrimSpace(fromEmail),
+		apiURL:     defaultResendAPIURL,
+		httpClient: &http.Client{Timeout: 15 * time.Second},
+	}
+}
+
+// Enabled reports whether Resend API key and sender address are configured.
+func (c *ResendClient) Enabled() bool {
+	return c != nil && c.apiKey != "" && c.fromEmail != ""
+}
+
+// SendOTPEmail sends a 6-digit verification code email using Resend.
+func (c *ResendClient) SendOTPEmail(ctx context.Context, toEmail, username, code string, ttlMinutes int) error {
+	if !c.Enabled() {
+		return errors.New("resend email client is not configured")
+	}
+	if ttlMinutes <= 0 {
+		ttlMinutes = defaultOTPTTLMinutes
+	}
+
+	greeting := "Hello,"
+	if strings.TrimSpace(username) != "" {
+		greeting = fmt.Sprintf("Hello %s,", username)
+	}
+
+	textBody := fmt.Sprintf(
+		"%s\n\nYour Logbook email verification code is: %s\n\nThis code expires in %d minutes.\nIf you did not request this code, you can safely ignore this email.\n",
+		greeting, code, ttlMinutes,
+	)
+	htmlBody := fmt.Sprintf(
+		`<div style="font-family:sans-serif;max-width:480px;margin:0 auto;padding:24px;color:#111827;">`+
+			`<h2 style="margin:0 0 12px;">Verify your Logbook email</h2>`+
+			`<p style="margin:0 0 16px;">%s</p>`+
+			`<p style="margin:0 0 12px;">Enter this 6-digit verification code to complete your signup:</p>`+
+			`<div style="font-size:28px;font-weight:700;letter-spacing:6px;padding:14px 18px;background:#f3f4f6;border-radius:8px;text-align:center;margin:16px 0;">%s</div>`+
+			`<p style="margin:0;color:#6b7280;font-size:13px;">This code expires in %d minutes. If you did not request this, you can safely ignore this email.</p>`+
+			`</div>`,
+		greeting, code, ttlMinutes,
+	)
+
+	payload := map[string]any{
+		"from":    c.fromEmail,
+		"to":      []string{toEmail},
+		"subject": "Your Logbook verification code",
+		"text":    textBody,
+		"html":    htmlBody,
+	}
+	bodyBytes, err := json.Marshal(payload)
+	if err != nil {
+		return fmt.Errorf("marshal resend payload: %w", err)
+	}
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.apiURL, bytes.NewReader(bodyBytes))
+	if err != nil {
+		return fmt.Errorf("create resend request: %w", err)
+	}
+	req.Header.Set("Authorization", "Bearer "+c.apiKey)
+	req.Header.Set("Content-Type", "application/json")
+
+	resp, err := c.httpClient.Do(req)
+	if err != nil {
+		return fmt.Errorf("resend send email: %w", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		respBody, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		return fmt.Errorf("resend API returned status %d: %s", resp.StatusCode, strings.TrimSpace(string(respBody)))
+	}
+	return nil
+}
+
+// generateSixDigitOTP generates a cryptographically secure 6-digit numeric OTP.
+func generateSixDigitOTP() (string, error) {
+	n, err := rand.Int(rand.Reader, big.NewInt(1000000))
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("%06d", n.Int64()), nil
+}

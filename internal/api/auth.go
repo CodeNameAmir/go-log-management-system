@@ -115,11 +115,42 @@ func getUserID(r *http.Request) string {
 	return r.Header.Get("X-User-ID")
 }
 
+func (s *Server) cloudSignupEnabled() bool {
+	return s.supabase != nil && s.supabase.CanSignup() &&
+		s.turnstile != nil && s.turnstile.Enabled() &&
+		s.resend != nil && s.resend.Enabled()
+}
+
+func clientIPFromRequest(r *http.Request) string {
+	if xff := strings.TrimSpace(r.Header.Get("X-Forwarded-For")); xff != "" {
+		if first, _, ok := strings.Cut(xff, ","); ok {
+			return strings.TrimSpace(first)
+		}
+		return xff
+	}
+	if xri := strings.TrimSpace(r.Header.Get("X-Real-IP")); xri != "" {
+		return xri
+	}
+	if host, _, err := net.SplitHostPort(r.RemoteAddr); err == nil {
+		return host
+	}
+	return r.RemoteAddr
+}
+
+func writeCodeError(w http.ResponseWriter, status int, code, msg string) {
+	writeJSON(w, status, map[string]any{
+		"error": msg,
+		"code":  code,
+	})
+}
+
 func (s *Server) handleSignup(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		Username string `json:"username"`
-		Password string `json:"password"`
-		DBType   string `json:"db_type"`
+		Username       string `json:"username"`
+		Email          string `json:"email"`
+		Password       string `json:"password"`
+		DBType         string `json:"db_type"`
+		TurnstileToken string `json:"turnstile_token"`
 	}
 	if err := readJSON(w, r, &req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid json")
@@ -127,13 +158,102 @@ func (s *Server) handleSignup(w http.ResponseWriter, r *http.Request) {
 	}
 
 	dbType := strings.ToLower(strings.TrimSpace(req.DBType))
-	if dbType != "local" {
+	if dbType == "local" {
+		s.handleLocalSignup(w, r, req.Username, req.Password)
+		return
+	}
+
+	if !s.cloudSignupEnabled() {
 		writeError(w, http.StatusForbidden, "public registration is disabled for cloud database")
 		return
 	}
 
 	username := strings.TrimSpace(req.Username)
+	email := strings.ToLower(strings.TrimSpace(req.Email))
 	password := req.Password
+	if len(username) < 3 {
+		writeCodeError(w, http.StatusBadRequest, "INVALID_USERNAME", "username must be at least 3 characters")
+		return
+	}
+	if email == "" || !strings.Contains(email, "@") || !strings.Contains(email, ".") {
+		writeCodeError(w, http.StatusBadRequest, "INVALID_EMAIL", "valid email address is required")
+		return
+	}
+	if len(password) < 6 {
+		writeCodeError(w, http.StatusBadRequest, "INVALID_PASSWORD", "password must be at least 6 characters")
+		return
+	}
+
+	if err := s.turnstile.Verify(r.Context(), req.TurnstileToken, clientIPFromRequest(r)); err != nil {
+		slog.Warn("signup turnstile failed", "err", err)
+		writeCodeError(w, http.StatusBadRequest, "TURNSTILE_FAILED", "CAPTCHA verification failed. Please try again.")
+		return
+	}
+
+	otp, err := generateSixDigitOTP()
+	if err != nil {
+		slog.Error("generate otp", "err", err)
+		writeError(w, http.StatusInternalServerError, "failed to generate verification code")
+		return
+	}
+	codeHash := hashToken(otp)
+
+	if err := s.supabase.RegisterPendingUser(r.Context(), username, email, password, codeHash, defaultOTPTTLMinutes); err != nil {
+		s.handleRegisterRPCError(w, err)
+		return
+	}
+
+	if err := s.resend.SendOTPEmail(r.Context(), email, username, otp, defaultOTPTTLMinutes); err != nil {
+		slog.Error("send signup otp email", "err", err, "email", email)
+		writeJSON(w, http.StatusBadGateway, map[string]any{
+			"error":                "Account was created, but we could not send the verification email. Please resend the code.",
+			"code":                 "EMAIL_DELIVERY_FAILED",
+			"verification_pending": true,
+			"email":                email,
+		})
+		return
+	}
+
+	writeJSON(w, http.StatusCreated, map[string]any{
+		"ok":                    true,
+		"verification_required": true,
+		"email":                 email,
+		"username":              username,
+		"db_type":               "postgres",
+		"message":               "Account created. Please enter the 6-digit verification code sent to your email.",
+	})
+}
+
+func (s *Server) handleRegisterRPCError(w http.ResponseWriter, err error) {
+	var rpcErr *RPCError
+	if errors.As(err, &rpcErr) {
+		switch rpcErr.Code {
+		case "INVALID_USERNAME":
+			writeCodeError(w, http.StatusBadRequest, rpcErr.Code, "Invalid username format.")
+		case "INVALID_EMAIL":
+			writeCodeError(w, http.StatusBadRequest, rpcErr.Code, "Invalid email address.")
+		case "INVALID_PASSWORD":
+			writeCodeError(w, http.StatusBadRequest, rpcErr.Code, "Password does not meet requirements.")
+		case "EMAIL_TAKEN":
+			writeCodeError(w, http.StatusConflict, rpcErr.Code, "An account with this email already exists.")
+		case "EMAIL_PENDING_VERIFICATION":
+			writeCodeError(w, http.StatusConflict, rpcErr.Code, "This email is already registered and awaiting verification. Please enter your code or request a new one.")
+		case "USERNAME_TAKEN":
+			writeCodeError(w, http.StatusConflict, rpcErr.Code, "This username is already taken.")
+		case "RATE_LIMITED":
+			writeCodeError(w, http.StatusTooManyRequests, rpcErr.Code, "Too many signup attempts. Please try again later.")
+		default:
+			slog.Error("supabase register rpc error", "code", rpcErr.Code, "msg", rpcErr.Message)
+			writeError(w, http.StatusBadGateway, "failed to create account")
+		}
+		return
+	}
+	slog.Error("supabase register failed", "err", err)
+	writeError(w, http.StatusBadGateway, "failed to create account")
+}
+
+func (s *Server) handleLocalSignup(w http.ResponseWriter, r *http.Request, rawUsername, password string) {
+	username := strings.TrimSpace(rawUsername)
 	if len(username) < 3 {
 		writeError(w, http.StatusBadRequest, "username must be at least 3 characters")
 		return
@@ -181,17 +301,22 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	username := strings.TrimSpace(req.Username)
 	password := req.Password
 	if username == "" || password == "" {
-		writeError(w, http.StatusBadRequest, "username and password required")
+		writeError(w, http.StatusBadRequest, "username/email and password required")
 		return
 	}
 
 	dbType := strings.ToLower(strings.TrimSpace(req.DBType))
 	if dbType != "postgres" && dbType != "local" {
-		if s.getRemoteDB() != nil {
+		if s.getRemoteDB() != nil || (s.supabase != nil && s.supabase.Enabled()) {
 			dbType = "postgres"
 		} else {
 			dbType = "local"
 		}
+	}
+
+	if dbType == "postgres" && s.supabase != nil && s.supabase.Enabled() {
+		s.handleSupabaseLogin(w, r, username, password)
+		return
 	}
 
 	var db database.Storer
@@ -205,10 +330,7 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		db = s.dbLocal
 	}
 
-	clientIP := r.RemoteAddr
-	if host, _, err := net.SplitHostPort(r.RemoteAddr); err == nil {
-		clientIP = host
-	}
+	clientIP := clientIPFromRequest(r)
 	rateKey := hashToken(clientIP + ":" + strings.ToLower(username))
 	allowed, err := db.CheckRateLimit(r.Context(), "login", rateKey, 10, 15*time.Minute)
 	if err == nil && !allowed {
@@ -246,6 +368,213 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	s.setAuthCookies(w, rawToken, dbType, expiresAt)
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"id":                   u.ID,
+		"username":             u.Username,
+		"db_type":              dbType,
+		"must_change_password": u.MustChangePassword,
+	})
+}
+
+func (s *Server) handleSupabaseLogin(w http.ResponseWriter, r *http.Request, identifier, password string) {
+	res, err := s.supabase.Login(r.Context(), identifier, password)
+	if err != nil {
+		var rpcErr *RPCError
+		if errors.As(err, &rpcErr) {
+			switch rpcErr.Code {
+			case "EMAIL_NOT_VERIFIED":
+				payload := map[string]any{
+					"error":                       "Email address is not verified. Please verify your email with the 6-digit code.",
+					"code":                        "EMAIL_NOT_VERIFIED",
+					"email_verification_required": true,
+				}
+				if strings.Contains(identifier, "@") {
+					payload["email"] = strings.ToLower(identifier)
+				}
+				writeJSON(w, http.StatusForbidden, payload)
+				return
+			case "RATE_LIMITED":
+				writeCodeError(w, http.StatusTooManyRequests, "RATE_LIMITED", "Too many login attempts, please try again later.")
+				return
+			default:
+				if rpcErr.StatusCode == http.StatusBadRequest || rpcErr.StatusCode == http.StatusUnauthorized {
+					writeError(w, http.StatusUnauthorized, "invalid username/email or password")
+					return
+				}
+				slog.Error("supabase login rpc error", "code", rpcErr.Code, "status", rpcErr.StatusCode, "msg", rpcErr.Message)
+				writeError(w, http.StatusBadGateway, "authentication service error")
+				return
+			}
+		}
+		slog.Error("supabase login failed", "err", err)
+		writeError(w, http.StatusBadGateway, "authentication service unavailable")
+		return
+	}
+
+	if res.Token == "" || res.User.ID == "" {
+		writeError(w, http.StatusBadGateway, "invalid authentication response")
+		return
+	}
+
+	expiresAt := time.Now().UTC().Add(sessionDuration)
+	tokHash := hashToken(res.Token)
+	s.sessMu.Lock()
+	s.sessionCache[tokHash] = cachedSession{
+		sess: models.Session{
+			UserID:    res.User.ID,
+			TokenHash: tokHash,
+			ExpiresAt: expiresAt,
+		},
+		cachedAt: time.Now().UTC(),
+	}
+	s.sessMu.Unlock()
+
+	s.setAuthCookies(w, res.Token, "postgres", expiresAt)
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"id":                   res.User.ID,
+		"username":             res.User.Username,
+		"db_type":              "postgres",
+		"must_change_password": res.User.MustChangePassword,
+	})
+}
+
+func (s *Server) handleVerifyEmail(w http.ResponseWriter, r *http.Request) {
+	if s.supabase == nil || !s.supabase.Enabled() {
+		writeError(w, http.StatusServiceUnavailable, "email verification is not configured")
+		return
+	}
+
+	var req struct {
+		Email string `json:"email"`
+		Code  string `json:"code"`
+	}
+	if err := readJSON(w, r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid json")
+		return
+	}
+
+	email := strings.ToLower(strings.TrimSpace(req.Email))
+	code := strings.TrimSpace(req.Code)
+	if email == "" || !strings.Contains(email, "@") {
+		writeCodeError(w, http.StatusBadRequest, "INVALID_EMAIL", "valid email address is required")
+		return
+	}
+	if len(code) != 6 {
+		writeCodeError(w, http.StatusBadRequest, "INVALID_OTP", "a 6-digit verification code is required")
+		return
+	}
+
+	res, err := s.supabase.VerifyEmail(r.Context(), email, code)
+	if err != nil {
+		var rpcErr *RPCError
+		if errors.As(err, &rpcErr) && rpcErr.Code == "RATE_LIMITED" {
+			writeCodeError(w, http.StatusTooManyRequests, "RATE_LIMITED", "Too many verification attempts. Please try again later.")
+			return
+		}
+		slog.Error("verify email rpc failed", "err", err)
+		writeError(w, http.StatusBadGateway, "failed to verify email")
+		return
+	}
+
+	if !res.OK || !res.Verified {
+		status := http.StatusBadRequest
+		if res.Code == "OTP_LOCKED" || res.Code == "RATE_LIMITED" {
+			status = http.StatusTooManyRequests
+		}
+		msg := res.Message
+		if msg == "" {
+			msg = "Invalid or expired verification code."
+		}
+		writeCodeError(w, status, res.Code, msg)
+		return
+	}
+
+	msg := res.Message
+	if msg == "" {
+		msg = "Email verified successfully. You can now sign in."
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":       true,
+		"verified": true,
+		"message":  msg,
+	})
+}
+
+func (s *Server) handleResendOTP(w http.ResponseWriter, r *http.Request) {
+	if !s.cloudSignupEnabled() {
+		writeError(w, http.StatusServiceUnavailable, "email verification resend is not configured")
+		return
+	}
+
+	var req struct {
+		Email          string `json:"email"`
+		TurnstileToken string `json:"turnstile_token"`
+	}
+	if err := readJSON(w, r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid json")
+		return
+	}
+
+	email := strings.ToLower(strings.TrimSpace(req.Email))
+	if email == "" || !strings.Contains(email, "@") {
+		writeCodeError(w, http.StatusBadRequest, "INVALID_EMAIL", "valid email address is required")
+		return
+	}
+
+	if err := s.turnstile.Verify(r.Context(), req.TurnstileToken, clientIPFromRequest(r)); err != nil {
+		slog.Warn("resend otp turnstile failed", "err", err)
+		writeCodeError(w, http.StatusBadRequest, "TURNSTILE_FAILED", "CAPTCHA verification failed. Please try again.")
+		return
+	}
+
+	otp, err := generateSixDigitOTP()
+	if err != nil {
+		slog.Error("generate resend otp", "err", err)
+		writeError(w, http.StatusInternalServerError, "failed to generate verification code")
+		return
+	}
+	codeHash := hashToken(otp)
+
+	res, err := s.supabase.IssueEmailOTP(r.Context(), email, codeHash, defaultOTPTTLMinutes)
+	if err != nil {
+		var rpcErr *RPCError
+		if errors.As(err, &rpcErr) {
+			switch rpcErr.Code {
+			case "OTP_COOLDOWN":
+				writeCodeError(w, http.StatusTooManyRequests, "OTP_COOLDOWN", "Please wait 60 seconds before requesting another verification code.")
+				return
+			case "RATE_LIMITED":
+				writeCodeError(w, http.StatusTooManyRequests, "RATE_LIMITED", "Too many verification requests. Please try again later.")
+				return
+			}
+		}
+		slog.Error("issue email otp rpc failed", "err", err)
+		writeError(w, http.StatusBadGateway, "failed to issue verification code")
+		return
+	}
+
+	if res.ShouldSend {
+		targetEmail := strings.TrimSpace(res.Email)
+		if targetEmail == "" {
+			targetEmail = email
+		}
+		if err := s.resend.SendOTPEmail(r.Context(), targetEmail, res.Username, otp, defaultOTPTTLMinutes); err != nil {
+			slog.Error("resend otp email delivery failed", "err", err, "email", targetEmail)
+			writeCodeError(w, http.StatusBadGateway, "EMAIL_DELIVERY_FAILED", "Failed to send verification email. Please try again.")
+			return
+		}
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":      true,
+		"message": "If an unverified account exists for that email, a new 6-digit verification code has been sent.",
+	})
+}
+
+func (s *Server) setAuthCookies(w http.ResponseWriter, rawToken, dbType string, expiresAt time.Time) {
 	http.SetCookie(w, &http.Cookie{
 		Name:     sessionKey,
 		Value:    rawToken,
@@ -261,13 +590,6 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		Expires:  expiresAt,
 		HttpOnly: true,
 		SameSite: http.SameSiteLaxMode,
-	})
-
-	writeJSON(w, http.StatusOK, map[string]any{
-		"id":                   u.ID,
-		"username":             u.Username,
-		"db_type":              dbType,
-		"must_change_password": u.MustChangePassword,
 	})
 }
 
