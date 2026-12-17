@@ -37,17 +37,28 @@ type Server struct {
 	pgDSN        string
 	pgStatus     string // "unconfigured" | "connecting" | "connected" | "error"
 	pgError      string
-	sessMu       sync.RWMutex
-	sessionCache map[string]cachedSession
+	sessMu           sync.RWMutex
+	sessionCache     map[string]cachedSession
+	supabase         *SupabaseClient
+	turnstile        *TurnstileClient
+	resend           *ResendClient
+	turnstileSiteKey string
 }
 
 // Config holds tunables for the HTTP server.
 type Config struct {
-	UploadDir   string
-	ConfigPath  string
-	PostgresDSN string
-	MaxUpload   int64 // bytes
-	WebFS       fs.FS
+	UploadDir              string
+	ConfigPath             string
+	PostgresDSN            string
+	MaxUpload              int64 // bytes
+	WebFS                  fs.FS
+	SupabaseURL            string
+	SupabaseAnonKey        string
+	SupabaseServiceRoleKey string
+	TurnstileSiteKey       string
+	TurnstileSecretKey     string
+	ResendAPIKey           string
+	ResendFromEmail        string
 }
 
 // NewServer constructs a Server with all routes registered.
@@ -78,9 +89,13 @@ func NewServer(dbLocal, dbRemote database.Storer, broker *Broker, cfg Config) *S
 		maxUpload:    cfg.MaxUpload,
 		dbLocal:      dbLocal,
 		dbRemote:     dbRemote,
-		pgDSN:        strings.TrimSpace(cfg.PostgresDSN),
-		pgStatus:     pgStatus,
-		sessionCache: make(map[string]cachedSession),
+		pgDSN:            strings.TrimSpace(cfg.PostgresDSN),
+		pgStatus:         pgStatus,
+		sessionCache:     make(map[string]cachedSession),
+		supabase:         NewSupabaseClient(cfg.SupabaseURL, cfg.SupabaseAnonKey, cfg.SupabaseServiceRoleKey),
+		turnstile:        NewTurnstileClient(cfg.TurnstileSecretKey),
+		resend:           NewResendClient(cfg.ResendAPIKey, cfg.ResendFromEmail),
+		turnstileSiteKey: strings.TrimSpace(cfg.TurnstileSiteKey),
 	}
 
 	if err := os.MkdirAll(cfg.UploadDir, 0o755); err != nil {
@@ -100,6 +115,8 @@ func (s *Server) routes() {
 	// Auth (public)
 	s.mux.HandleFunc("POST /api/signup", s.handleSignup)
 	s.mux.HandleFunc("POST /api/login", s.handleLogin)
+	s.mux.HandleFunc("POST /api/verify-email", s.handleVerifyEmail)
+	s.mux.HandleFunc("POST /api/resend-otp", s.handleResendOTP)
 	s.mux.HandleFunc("POST /api/logout", s.handleLogout)
 	s.mux.HandleFunc("GET /api/me", s.RequireAuth(s.handleMe))
 	s.mux.HandleFunc("POST /api/change-password", s.RequireAuth(s.handleChangePassword))
@@ -351,13 +368,15 @@ func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
 		label = "Supabase Postgres"
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"dialect":              active.Dialect(),
-		"storage_label":        label,
-		"postgres_connected":   pgReady,
-		"postgres_status":      pgStatus,
-		"postgres_error":       pgErr,
-		"local_signup_enabled": true,
-		"cloud_signup_enabled": false,
+		"dialect":               active.Dialect(),
+		"storage_label":         label,
+		"postgres_connected":    pgReady,
+		"postgres_status":       pgStatus,
+		"postgres_error":        pgErr,
+		"local_signup_enabled":  true,
+		"cloud_signup_enabled":  s.cloudSignupEnabled(),
+		"supabase_auth_enabled": s.supabase != nil && s.supabase.Enabled(),
+		"turnstile_site_key":    s.turnstileSiteKey,
 	})
 }
 

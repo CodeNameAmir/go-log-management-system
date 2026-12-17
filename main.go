@@ -182,11 +182,18 @@ func main() {
 	}
 
 	srv := api.NewServer(dbLocal, nil, broker, api.Config{
-		UploadDir:   resolvedUploadDir,
-		ConfigPath:  configPath,
-		PostgresDSN: pgDSN,
-		MaxUpload:   *maxUpload,
-		WebFS:       web,
+		UploadDir:              resolvedUploadDir,
+		ConfigPath:             configPath,
+		PostgresDSN:            pgDSN,
+		MaxUpload:              *maxUpload,
+		WebFS:                  web,
+		SupabaseURL:            os.Getenv("SUPABASE_URL"),
+		SupabaseAnonKey:        os.Getenv("SUPABASE_ANON_KEY"),
+		SupabaseServiceRoleKey: os.Getenv("SUPABASE_SERVICE_ROLE_KEY"),
+		TurnstileSiteKey:       os.Getenv("TURNSTILE_SITE_KEY"),
+		TurnstileSecretKey:     os.Getenv("TURNSTILE_SECRET_KEY"),
+		ResendAPIKey:           os.Getenv("RESEND_API_KEY"),
+		ResendFromEmail:        os.Getenv("RESEND_FROM_EMAIL"),
 	})
 
 	if pgDSN != "" {

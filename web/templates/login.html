@@ -8,6 +8,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Vazirmatn:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <script src="https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit" async defer></script>
   <style>
     :root, :root[data-theme="dark"] {
       --bg: #0f1115;
@@ -349,8 +350,15 @@
       <div class="error-box" id="okBox" style="background:rgba(16,185,129,0.12);border-color:rgba(16,185,129,0.35);color:#10b981"></div>
 
       <form id="loginForm" autocomplete="on">
+        <div class="field" id="emailField" style="display:none">
+          <label for="email" data-i18n="email">Email</label>
+          <div class="input-wrap">
+            <input type="email" id="email" name="email" autocomplete="email" placeholder="you@example.com">
+          </div>
+        </div>
+
         <div class="field">
-          <label for="username" data-i18n="username">Username</label>
+          <label for="username" id="usernameLabel" data-i18n="usernameOrEmail">Username or Email</label>
           <div class="input-wrap">
             <input type="text" id="username" name="username" required autocomplete="username" autofocus>
           </div>
@@ -366,15 +374,51 @@
           </div>
         </div>
 
+        <div class="field" id="signupTurnstileWrap" style="display:none">
+          <div id="signupTurnstile"></div>
+        </div>
+
         <button type="submit" class="submit-btn" id="submitBtn">
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="11" x="3" y="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
           <span id="submitLabel" data-i18n="signin">Sign In</span>
         </button>
       </form>
 
+      <form id="verifyForm" style="display:none" autocomplete="off">
+        <div class="field">
+          <label for="verifyEmail" data-i18n="email">Email</label>
+          <div class="input-wrap">
+            <input type="email" id="verifyEmail" name="verifyEmail" required autocomplete="email" placeholder="you@example.com">
+          </div>
+        </div>
+
+        <div class="field">
+          <label for="otpCode" data-i18n="otpCode">6-Digit Verification Code</label>
+          <div class="input-wrap">
+            <input type="text" id="otpCode" name="otpCode" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" required placeholder="000000" style="letter-spacing:4px;font-family:'JetBrains Mono',monospace;text-align:center">
+          </div>
+        </div>
+
+        <button type="submit" class="submit-btn" id="verifyBtn">
+          <span id="verifyLabel" data-i18n="verifyEmailBtn">Verify Email</span>
+        </button>
+
+        <div class="field" id="resendTurnstileWrap" style="display:none;margin-top:14px;margin-bottom:8px">
+          <div id="resendTurnstile"></div>
+        </div>
+
+        <div style="display:flex;align-items:center;justify-content:space-between;margin-top:12px;font-size:0.8rem">
+          <button type="button" id="resendOtpBtn" onclick="handleResendOTP()" style="background:none;border:none;color:var(--primary);font-weight:600;cursor:pointer;font-family:inherit" data-i18n="resendCode">Resend verification code</button>
+          <button type="button" onclick="exitVerifyMode()" style="background:none;border:none;color:var(--text-muted);cursor:pointer;font-family:inherit" data-i18n="backToSignin">Back to Sign In</button>
+        </div>
+      </form>
+
       <div id="localAuthSwitch" style="display:none;margin-top:14px;text-align:center;font-size:0.82rem;color:var(--text-muted)">
-        <span id="switchPrompt">Need a local account?</span>
+        <span id="switchPrompt">Need an account?</span>
         <button type="button" id="switchModeBtn" onclick="toggleAuthMode()" style="background:none;border:none;color:var(--primary);font-weight:600;cursor:pointer;font-family:inherit;margin-inline-start:4px">Sign Up</button>
+      </div>
+      <div id="verifyShortcut" style="display:none;margin-top:8px;text-align:center;font-size:0.78rem;color:var(--text-dim)">
+        <button type="button" onclick="enterVerifyMode('')" style="background:none;border:none;color:var(--text-muted);text-decoration:underline;cursor:pointer;font-family:inherit" data-i18n="haveCodeLink">Have a verification code?</button>
       </div>
       <p class="note" id="cloudNote" data-i18n="note">Public registration is disabled for cloud database.</p>
 
@@ -413,11 +457,20 @@
         title: 'Sign in to Logbook',
         subtitle: 'Access your private Supabase-backed log workspace.',
         username: 'Username',
+        usernameOrEmail: 'Username or Email',
+        email: 'Email',
         password: 'Password',
         signin: 'Sign In',
         signingIn: 'Signing in…',
         signup: 'Create Local Account',
+        cloudSignup: 'Create Account',
         signingUp: 'Creating account…',
+        otpCode: '6-Digit Verification Code',
+        verifyEmailBtn: 'Verify Email',
+        verifyingEmail: 'Verifying…',
+        resendCode: 'Resend verification code',
+        backToSignin: 'Back to Sign In',
+        haveCodeLink: 'Have a verification code?',
         note: 'Public registration is disabled for cloud database.',
         pgNotConfigured: 'Supabase Postgres is not configured in .env on the server.',
         pgDropdownTitle: 'Database connection settings',
@@ -426,7 +479,8 @@
         pgSaving: 'Connecting…',
         pgSaved: 'Connected to Supabase Postgres and saved to config.json.',
         needAccount: 'Need a local account?',
-        haveAccount: 'Already have a local account?',
+        needCloudAccount: 'Need an account?',
+        haveAccount: 'Already have an account?',
         signupLink: 'Sign Up',
         signinLink: 'Sign In',
         footer: 'Per-user isolated Postgres storage with encrypted credentials and persistent sessions',
@@ -441,11 +495,20 @@
         title: 'ورود به دفترچه لاگ',
         subtitle: 'به فضای کاری خصوصی خود با ذخیره‌سازی اشتراکی وارد شوید.',
         username: 'نام کاربری',
+        usernameOrEmail: 'نام کاربری یا ایمیل',
+        email: 'ایمیل',
         password: 'رمز عبور',
         signin: 'ورود',
         signingIn: 'در حال ورود…',
         signup: 'ساخت حساب لوکال',
+        cloudSignup: 'ساخت حساب کاربری',
         signingUp: 'در حال ساخت حساب…',
+        otpCode: 'کد تایید ۶ رقمی',
+        verifyEmailBtn: 'تایید ایمیل',
+        verifyingEmail: 'در حال تایید…',
+        resendCode: 'ارسال مجدد کد تایید',
+        backToSignin: 'بازگشت به ورود',
+        haveCodeLink: 'کد تایید دارید؟',
         note: 'ثبت‌نام عمومی برای دیتابیس ابری غیرفعال است.',
         pgNotConfigured: 'آدرس دیتابیس Supabase در فایل .env سرور تنظیم نشده است.',
         pgDropdownTitle: 'تنظیمات اتصال دیتابیس',
@@ -454,6 +517,7 @@
         pgSaving: 'در حال اتصال…',
         pgSaved: 'اتصال به Supabase برقرار شد و در config.json ذخیره شد.',
         needAccount: 'حساب لوکال ندارید؟',
+        needCloudAccount: 'حساب کاربری ندارید؟',
         haveAccount: 'قبلاً حساب ساخته‌اید؟',
         signupLink: 'ثبت‌نام',
         signinLink: 'ورود',
@@ -469,24 +533,98 @@
     let lang = localStorage.getItem('lb_lang') || 'en';
     let theme = localStorage.getItem('lb_theme') || 'dark';
     let dbType = localStorage.getItem('lb_db_type') || 'postgres';
-    let authMode = 'signin'; // signin | signup
+    let authMode = 'signin'; // signin | signup | verify
     let pgConnected = false;
     let pgStatus = 'unconfigured';
     let pgError = '';
     let pgPollTimer = null;
+    let cloudSignupEnabled = false;
+    let supabaseAuthEnabled = false;
+    let turnstileSiteKey = '';
+    let signupTurnstileId = null;
+    let resendTurnstileId = null;
+
+    function ensureTurnstileWidget(containerId, existingId, onSetId) {
+      if (!turnstileSiteKey || typeof window.turnstile === 'undefined') return;
+      if (existingId !== null) {
+        try { window.turnstile.reset(existingId); } catch {}
+        return;
+      }
+      const el = document.getElementById(containerId);
+      if (!el) return;
+      const widgetId = window.turnstile.render(el, {
+        sitekey: turnstileSiteKey,
+        theme: theme === 'light' ? 'light' : 'dark'
+      });
+      onSetId(widgetId);
+    }
+
+    function getTurnstileResponse(widgetId) {
+      if (widgetId === null || typeof window.turnstile === 'undefined') return '';
+      try { return window.turnstile.getResponse(widgetId) || ''; } catch { return ''; }
+    }
+
+    function resetTurnstileWidget(widgetId) {
+      if (widgetId === null || typeof window.turnstile === 'undefined') return;
+      try { window.turnstile.reset(widgetId); } catch {}
+    }
+
+    function enterVerifyMode(prefillEmail) {
+      authMode = 'verify';
+      document.getElementById('errBox').classList.remove('show');
+      document.getElementById('okBox').classList.remove('show');
+      if (prefillEmail) {
+        document.getElementById('verifyEmail').value = prefillEmail;
+      }
+      document.getElementById('otpCode').value = '';
+      updateAuthUI();
+    }
+
+    function exitVerifyMode() {
+      authMode = 'signin';
+      document.getElementById('errBox').classList.remove('show');
+      document.getElementById('okBox').classList.remove('show');
+      updateAuthUI();
+    }
 
     function updateAuthUI() {
       const t = i18n[lang] || i18n.en;
       const isLocal = dbType === 'local';
-      if (!isLocal) authMode = 'signin';
+      const canSignup = isLocal || cloudSignupEnabled;
+      if (!canSignup && authMode === 'signup') authMode = 'signin';
+      if (isLocal && authMode === 'verify') authMode = 'signin';
 
-      document.getElementById('localAuthSwitch').style.display = isLocal ? 'block' : 'none';
+      const isVerify = authMode === 'verify';
+      const isCloudSignup = !isLocal && authMode === 'signup';
+
+      document.getElementById('loginForm').style.display = isVerify ? 'none' : 'block';
+      document.getElementById('verifyForm').style.display = isVerify ? 'block' : 'none';
+
+      document.getElementById('emailField').style.display = isCloudSignup ? 'block' : 'none';
+      document.getElementById('email').required = isCloudSignup;
+      document.getElementById('usernameLabel').textContent = (authMode === 'signin' && !isLocal) ? t.usernameOrEmail : t.username;
+
+      const signupTurnstileWrap = document.getElementById('signupTurnstileWrap');
+      signupTurnstileWrap.style.display = (isCloudSignup && turnstileSiteKey) ? 'block' : 'none';
+      if (isCloudSignup && turnstileSiteKey) {
+        ensureTurnstileWidget('signupTurnstile', signupTurnstileId, id => { signupTurnstileId = id; });
+      }
+
+      const resendTurnstileWrap = document.getElementById('resendTurnstileWrap');
+      resendTurnstileWrap.style.display = (isVerify && cloudSignupEnabled && turnstileSiteKey) ? 'block' : 'none';
+      if (isVerify && cloudSignupEnabled && turnstileSiteKey) {
+        ensureTurnstileWidget('resendTurnstile', resendTurnstileId, id => { resendTurnstileId = id; });
+      }
+
+      document.getElementById('localAuthSwitch').style.display = (!isVerify && canSignup) ? 'block' : 'none';
+      document.getElementById('verifyShortcut').style.display = (!isVerify && !isLocal && supabaseAuthEnabled) ? 'block' : 'none';
+
       const noteEl = document.getElementById('cloudNote');
-      if (isLocal) {
+      if (isLocal || cloudSignupEnabled || isVerify) {
         noteEl.style.display = 'none';
       } else {
         noteEl.style.display = 'block';
-        noteEl.textContent = (pgConnected || pgStatus === 'connecting') ? t.note : t.pgNotConfigured;
+        noteEl.textContent = (pgConnected || pgStatus === 'connecting' || supabaseAuthEnabled) ? t.note : t.pgNotConfigured;
       }
 
       const banner = document.getElementById('pgStatusBanner');
@@ -508,21 +646,21 @@
       }
 
       const pgDetails = document.getElementById('pgSetupDetails');
-      if (isLocal) {
+      if (isLocal || supabaseAuthEnabled) {
         pgDetails.style.display = 'none';
       } else {
         pgDetails.style.display = 'block';
         pgDetails.open = (!pgConnected && pgStatus === 'unconfigured');
       }
 
-      document.getElementById('submitLabel').textContent = authMode === 'signup' ? t.signup : t.signin;
-      document.getElementById('switchPrompt').textContent = authMode === 'signup' ? t.haveAccount : t.needAccount;
+      document.getElementById('submitLabel').textContent = authMode === 'signup' ? (isLocal ? t.signup : t.cloudSignup) : t.signin;
+      document.getElementById('switchPrompt').textContent = authMode === 'signup' ? t.haveAccount : (isLocal ? t.needAccount : t.needCloudAccount);
       document.getElementById('switchModeBtn').textContent = authMode === 'signup' ? t.signinLink : t.signupLink;
     }
 
     function toggleAuthMode() {
-      if (dbType !== 'local') return;
-      authMode = authMode === 'signin' ? 'signup' : 'signin';
+      if (dbType !== 'local' && !cloudSignupEnabled) return;
+      authMode = authMode === 'signup' ? 'signin' : 'signup';
       document.getElementById('errBox').classList.remove('show');
       document.getElementById('okBox').classList.remove('show');
       updateAuthUI();
@@ -545,6 +683,9 @@
         pgConnected = !!cfg.postgres_connected;
         pgStatus = cfg.postgres_status || (pgConnected ? 'connected' : 'unconfigured');
         pgError = cfg.postgres_error || '';
+        cloudSignupEnabled = !!cfg.cloud_signup_enabled;
+        supabaseAuthEnabled = !!cfg.supabase_auth_enabled;
+        turnstileSiteKey = cfg.turnstile_site_key || '';
       } catch {}
       setDbType(dbType);
       clearTimeout(pgPollTimer);
@@ -661,6 +802,10 @@
           password: document.getElementById('password').value,
           db_type: dbType
         };
+        if (authMode === 'signup' && dbType !== 'local') {
+          payload.email = document.getElementById('email').value.trim();
+          payload.turnstile_token = getTurnstileResponse(signupTurnstileId);
+        }
         const endpoint = authMode === 'signup' ? '/api/signup' : '/api/login';
         const res = await fetch(endpoint, {
           method: 'POST',
@@ -669,9 +814,30 @@
         });
         const data = await res.json().catch(() => ({}));
         if (!res.ok) {
+          if (authMode === 'signin' && data.code === 'EMAIL_NOT_VERIFIED') {
+            enterVerifyMode(data.email || '');
+            errBox.textContent = data.error || 'Email address is not verified. Please enter your 6-digit verification code.';
+            errBox.classList.add('show');
+            btn.disabled = false;
+            return;
+          }
+          if (authMode === 'signup' && (data.code === 'EMAIL_PENDING_VERIFICATION' || data.code === 'EMAIL_DELIVERY_FAILED')) {
+            enterVerifyMode(data.email || payload.email || '');
+            errBox.textContent = data.error || 'Please verify your email address.';
+            errBox.classList.add('show');
+            btn.disabled = false;
+            return;
+          }
           throw new Error(data.error || 'Request failed');
         }
         if (authMode === 'signup') {
+          if (data.verification_required) {
+            enterVerifyMode(data.email || payload.email || '');
+            okBox.textContent = data.message || 'Account created! Enter the 6-digit verification code sent to your email.';
+            okBox.classList.add('show');
+            btn.disabled = false;
+            return;
+          }
           authMode = 'signin';
           updateAuthUI();
           okBox.textContent = 'Account created! You can now sign in.';
@@ -681,12 +847,92 @@
         }
         window.location.href = '/';
       } catch (err) {
+        if (authMode === 'signup' && dbType !== 'local') {
+          resetTurnstileWidget(signupTurnstileId);
+        }
         errBox.textContent = err.message;
         errBox.classList.add('show');
         btn.disabled = false;
-        span.textContent = authMode === 'signup' ? t.signup : t.signin;
+        span.textContent = authMode === 'signup' ? (dbType === 'local' ? t.signup : t.cloudSignup) : t.signin;
       }
     });
+
+    document.getElementById('verifyForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const errBox = document.getElementById('errBox');
+      const okBox = document.getElementById('okBox');
+      const btn = document.getElementById('verifyBtn');
+      const span = document.getElementById('verifyLabel');
+      const t = i18n[lang] || i18n.en;
+      errBox.classList.remove('show');
+      okBox.classList.remove('show');
+      btn.disabled = true;
+      span.textContent = t.verifyingEmail;
+
+      try {
+        const res = await fetch('/api/verify-email', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            email: document.getElementById('verifyEmail').value.trim(),
+            code: document.getElementById('otpCode').value.trim()
+          })
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          throw new Error(data.error || 'Verification failed');
+        }
+        authMode = 'signin';
+        updateAuthUI();
+        okBox.textContent = data.message || 'Email verified! You can now sign in.';
+        okBox.classList.add('show');
+      } catch (err) {
+        errBox.textContent = err.message;
+        errBox.classList.add('show');
+      } finally {
+        btn.disabled = false;
+        span.textContent = t.verifyEmailBtn;
+      }
+    });
+
+    async function handleResendOTP() {
+      const errBox = document.getElementById('errBox');
+      const okBox = document.getElementById('okBox');
+      const btn = document.getElementById('resendOtpBtn');
+      const email = document.getElementById('verifyEmail').value.trim();
+      errBox.classList.remove('show');
+      okBox.classList.remove('show');
+
+      if (!email) {
+        errBox.textContent = 'Please enter your email address first.';
+        errBox.classList.add('show');
+        return;
+      }
+
+      btn.disabled = true;
+      try {
+        const res = await fetch('/api/resend-otp', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            email: email,
+            turnstile_token: getTurnstileResponse(resendTurnstileId)
+          })
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          throw new Error(data.error || 'Failed to resend verification code');
+        }
+        okBox.textContent = data.message || 'Verification code sent.';
+        okBox.classList.add('show');
+      } catch (err) {
+        errBox.textContent = err.message;
+        errBox.classList.add('show');
+      } finally {
+        resetTurnstileWidget(resendTurnstileId);
+        btn.disabled = false;
+      }
+    }
   </script>
 </body>
 </html>
