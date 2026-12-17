@@ -838,13 +838,13 @@
             btn.disabled = false;
             return;
           }
-          authMode = 'signin';
-          updateAuthUI();
-          okBox.textContent = 'Account created! You can now sign in.';
-          okBox.classList.add('show');
-          btn.disabled = false;
+          const scopeDialect = (data.db_type || dbType) === 'local' ? 'sqlite' : 'postgres';
+          localStorage.setItem('lb_login_scope', (data.username || payload.username) + ':' + scopeDialect);
+          window.location.href = '/';
           return;
         }
+        const scopeDialect = (data.db_type || dbType) === 'local' ? 'sqlite' : 'postgres';
+        localStorage.setItem('lb_login_scope', (data.username || payload.username) + ':' + scopeDialect);
         window.location.href = '/';
       } catch (err) {
         if (authMode === 'signup' && dbType !== 'local') {
