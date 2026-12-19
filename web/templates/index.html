@@ -331,6 +331,16 @@
     .topbar-left { display: flex; align-items: center; gap: 10px; min-width: 0; }
     .mobile-menu-btn { display: none; }
     .page-title { font-size: 1.05rem; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .db-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      flex-shrink: 0;
+      background: var(--text-dim);
+    }
+    .sb-db-dot.cloud-online { background: #10b981; }
+    .sb-db-dot.cloud-offline { background: #ef4444; }
+    .sb-db-dot.local-mode { background: var(--primary); }
     .topbar-actions { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
 
     .btn {
@@ -816,6 +826,51 @@
       text-overflow: ellipsis;
       line-height: 1.45;
     }
+    .att-list {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-top: 4px;
+    }
+    .att-multi-row {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      margin-top: 4px;
+      max-width: 100%;
+    }
+    .att-primary-link {
+      margin-top: 0 !important;
+      min-width: 0;
+      flex: 0 1 auto;
+    }
+    .att-primary-link span {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .att-more-btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      padding: 1px 7px;
+      border-radius: 999px;
+      border: 1px solid var(--border-strong);
+      background: var(--surface-elevated);
+      color: var(--primary);
+      font-size: 0.7rem;
+      font-weight: 600;
+      font-family: 'JetBrains Mono', monospace;
+      cursor: pointer;
+      flex-shrink: 0;
+      transition: background 0.15s, border-color 0.15s;
+    }
+    .att-more-btn:hover { background: var(--surface-hover); border-color: var(--primary); }
+    #existingAttachmentWrap {
+      max-height: 140px;
+      overflow-y: auto;
+      padding-inline-end: 2px;
+    }
     .att-badge {
       display: inline-flex;
       align-items: center;
@@ -823,6 +878,21 @@
       margin-top: 3px;
       font-size: 0.73rem;
       color: var(--primary);
+      text-decoration: none;
+    }
+    .att-badge:hover {
+      text-decoration: underline;
+    }
+    .att-item-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 5px 8px;
+      border-radius: 7px;
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+      margin-top: 5px;
     }
     .tags-cell {
       display: flex;
@@ -1179,6 +1249,13 @@
       .mobile-cards { display: flex; }
       .hide-sm { display: none; }
     }
+    @media (max-width: 640px) {
+      .topbar { padding: 0 10px; gap: 6px; }
+      .topbar-left { gap: 6px; }
+      .page-title { font-size: 0.92rem; }
+      .topbar-actions { gap: 5px; }
+      .topbar-actions .btn { padding: 6px 9px; font-size: 0.78rem; }
+    }
   </style>
 </head>
 <body>
@@ -1212,7 +1289,10 @@
         <div style="min-width:0">
           <div class="brand-title" data-i18n="brand">Logbook</div>
           <div class="brand-sub">
-            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/></svg>
+            <span class="db-dot sb-db-dot" id="sidebarStorageDot"></span>
+            <span id="sidebarStorageIcon" style="display:inline-flex;align-items:center">
+              <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/></svg>
+            </span>
             <span id="storageLabel">Supabase Postgres</span>
           </div>
         </div>
@@ -1507,10 +1587,10 @@
         <div class="existing-tags-wrap" id="existingTagsWrap" style="display:none"></div>
       </div>
       <div class="field" id="attachmentField">
-        <label>Attachments (optional, multiple allowed)</label>
-        <input type="file" id="logAttachmentFile" multiple onchange="onPendingFilesSelected(this)" style="font-size:0.82rem;color:var(--text-muted)">
-        <div id="pendingFilesWrap" style="margin-top:8px;display:none;flex-direction:column;gap:6px"></div>
-        <div id="existingAttachmentWrap" style="margin-top:8px;font-size:0.8rem;display:none;flex-direction:column;gap:6px"></div>
+        <label>Attachments (optional)</label>
+        <input type="file" id="logAttachmentFile" multiple style="font-size:0.82rem;color:var(--text-muted)">
+        <div id="pendingAttachmentWrap" style="margin-top:6px;font-size:0.78rem;color:var(--text-dim);display:none"></div>
+        <div id="existingAttachmentWrap" style="margin-top:6px;font-size:0.8rem;display:none"></div>
       </div>
       <div class="modal-foot">
         <button class="btn" onclick="closeModal('logModal')">Cancel</button>
@@ -1536,6 +1616,20 @@
           <button class="btn" id="detailPinBtn" onclick="togglePinFromDetail()">Pin</button>
           <button class="btn btn-primary" onclick="editFromDetail()">Edit</button>
         </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Attachments List Modal -->
+  <div class="modal-backdrop" id="attachmentsModal">
+    <div class="modal" style="max-width:460px">
+      <div class="modal-head">
+        <h2 id="attachmentsModalTitle">Attachments</h2>
+        <button class="icon-btn" onclick="closeModal('attachmentsModal')">&times;</button>
+      </div>
+      <div id="attachmentsModalList" style="display:flex;flex-direction:column;gap:8px;max-height:55vh;overflow-y:auto"></div>
+      <div class="modal-foot">
+        <button class="btn" onclick="closeModal('attachmentsModal')" data-i18n="close">Close</button>
       </div>
     </div>
   </div>
@@ -1785,6 +1879,8 @@
       editingLogId: null,
       detailLog: null,
       modalTags: [],
+      showAllModalTags: false,
+      apiOnline: typeof navigator !== 'undefined' ? navigator.onLine : true,
       taxMode: 'category', // category | tag
       taxEditId: null,
       chart: null
@@ -1806,7 +1902,9 @@
         exportJson: 'Export JSON', exportCsv: 'Export CSV', delete: 'Delete', viewDetails: 'View Details',
         copy: 'Copy', edit: 'Edit', uncategorized: 'Uncategorized', created: 'Created', status: 'Status',
         pinnedToTop: 'Pinned to top', standard: 'Standard', none: 'None', prev: 'Prev', next: 'Next',
-        searchPlaceholder: 'Search logs, categories, or #tags... (/)'
+        searchPlaceholder: 'Search logs, categories, or #tags... (/)',
+        suggestedTags: 'Suggested:', matchingTags: 'Matches:', showLess: 'Show less', moreCount: 'more',
+        attachments: 'Attachments', download: 'Download', close: 'Close'
       },
       fa: {
         brand: 'دفترچه لاگ', workspace: 'فضای کاری', allLogs: 'همه لاگ‌ها', pinned: 'پین‌شده‌ها', statistics: 'آمار',
@@ -1819,7 +1917,9 @@
         exportJson: 'خروجی JSON', exportCsv: 'خروجی CSV', delete: 'حذف', viewDetails: 'مشاهده جزئیات',
         copy: 'کپی', edit: 'ویرایش', uncategorized: 'بدون دسته‌بندی', created: 'تاریخ ایجاد', status: 'وضعیت',
         pinnedToTop: 'پین‌شده در بالا', standard: 'عادی', none: 'ندارد', prev: 'قبلی', next: 'بعدی',
-        searchPlaceholder: 'جستجوی لاگ، دسته‌بندی یا #تگ... (/)'
+        searchPlaceholder: 'جستجوی لاگ، دسته‌بندی یا #تگ... (/)',
+        suggestedTags: 'پیشنهادی:', matchingTags: 'مشابه:', showLess: 'کمتر', moreCount: 'بیشتر',
+        attachments: 'فایل‌های پیوست', download: 'دانلود', close: 'بستن'
       }
     };
     const TOAST_FA = {
@@ -1868,11 +1968,30 @@
       if (searchInp) searchInp.placeholder = t('searchPlaceholder');
       const bulkTagInp = document.getElementById('bulkTagInput');
       if (bulkTagInp) bulkTagInp.placeholder = lang === 'fa' ? 'نام تگ...' : 'Tag name...';
+      updateDbSourceBadge();
       if (state.logs && state.logs.length) {
         renderLogs();
         renderPagination();
         updateBulkBar();
       }
+    }
+
+    function updateDbSourceBadge() {
+      const sbDot = document.getElementById('sidebarStorageDot');
+      const sbIcon = document.getElementById('sidebarStorageIcon');
+
+      const isPostgres = state.dialect === 'postgres';
+      const online = state.apiOnline && (typeof navigator === 'undefined' || navigator.onLine !== false);
+      const cls = isPostgres ? (online ? 'cloud-online' : 'cloud-offline') : 'local-mode';
+      const svg = isPostgres
+        ? `<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/></svg>`
+        : `<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"/><path d="M3 12c0 1.66 4 3 9 3s9-1.34 9-3"/></svg>`;
+
+      if (sbDot) {
+        sbDot.classList.remove('cloud-online', 'cloud-offline', 'local-mode');
+        sbDot.classList.add(cls);
+      }
+      if (sbIcon) sbIcon.innerHTML = svg;
     }
     function setLang(l) {
       lang = l;
@@ -1933,10 +2052,102 @@
     }
 
     function esc(s) {
-      const d = document.createElement('div');
-      d.textContent = s == null ? '' : String(s);
-      return d.innerHTML;
+      return String(s == null ? '' : s)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
     }
+
+    function safeHexColor(color, fallback = '#64748b') {
+      const s = String(color == null ? '' : color).trim();
+      return /^#[0-9a-fA-F]{6}$/.test(s) ? s : fallback;
+    }
+
+    function safeUploadHref(rawPath) {
+      const name = String(rawPath == null ? '' : rawPath).split(/[\\/]/).pop() || '';
+      return '/uploads/' + encodeURIComponent(name);
+    }
+
+    function clearWorkspaceCaches() {
+      try {
+        const toRemove = [];
+        for (let i = 0; i < localStorage.length; i++) {
+          const k = localStorage.key(i);
+          if (k && k.startsWith('lb_cache_v2_')) toRemove.push(k);
+        }
+        toRemove.forEach(k => localStorage.removeItem(k));
+        localStorage.removeItem('lb_login_scope');
+        localStorage.removeItem('lb_last_count');
+      } catch {}
+    }
+
+    document.addEventListener('click', (e) => {
+      const stopEl = e.target.closest('[data-stop-prop="true"]');
+      if (stopEl) e.stopPropagation();
+
+      const actionEl = e.target.closest('[data-action]');
+      if (!actionEl) return;
+      const action = actionEl.dataset.action;
+      if (action === 'filter-category') {
+        filterByCategory(actionEl.dataset.id || '');
+      } else if (action === 'filter-tag') {
+        filterByTag(actionEl.dataset.id || '');
+      } else if (action === 'edit-category') {
+        e.stopPropagation();
+        openCategoryModal(actionEl.dataset.id || null);
+      } else if (action === 'delete-category') {
+        e.stopPropagation();
+        deleteCategoryDirect(actionEl.dataset.id || '', actionEl.dataset.name || '');
+      } else if (action === 'bulk-category') {
+        selectBulkCategory(actionEl.dataset.id || null);
+      } else if (action === 'edit-tag') {
+        e.stopPropagation();
+        openTagModal(actionEl.dataset.id || null);
+      } else if (action === 'delete-tag') {
+        e.stopPropagation();
+        deleteTagDirect(actionEl.dataset.id || '', actionEl.dataset.name || '');
+      } else if (action === 'bulk-add-tag') {
+        onBulkAddTag(actionEl.dataset.name || '');
+      } else if (action === 'open-attachments') {
+        e.stopPropagation();
+        openAttachmentsModal(actionEl.dataset.id || '');
+      } else if (action === 'toggle-pin') {
+        togglePin(actionEl.dataset.id || '');
+      } else if (action === 'open-detail') {
+        openDetail(actionEl.dataset.id || '');
+        if (actionEl.dataset.closeMenus === 'true') closeMenus();
+      } else if (action === 'toggle-menu') {
+        toggleMenu(actionEl.dataset.menuId || '');
+      } else if (action === 'copy-log') {
+        copyLogMessage(actionEl.dataset.id || '');
+        closeMenus();
+      } else if (action === 'edit-log') {
+        openLogModal(actionEl.dataset.id || '');
+        closeMenus();
+      } else if (action === 'delete-log') {
+        deleteLog(actionEl.dataset.id || '');
+        closeMenus();
+      } else if (action === 'pin-log-menu') {
+        togglePin(actionEl.dataset.id || '');
+        closeMenus();
+      } else if (action === 'go-page') {
+        const p = parseInt(actionEl.dataset.page || '1', 10);
+        if (!Number.isNaN(p) && p >= 1) goPage(p);
+      } else if (action === 'remove-attachment') {
+        removeAttachment(actionEl.dataset.logId || '', actionEl.dataset.attId || '');
+      } else if (action === 'revoke-token') {
+        revokeToken(actionEl.dataset.id || '');
+      }
+    });
+
+    document.addEventListener('change', (e) => {
+      const target = e.target;
+      if (target && target.dataset && target.dataset.action === 'toggle-select') {
+        toggleSelect(target.dataset.id || '', !!target.checked);
+      }
+    });
 
     function relTime(iso) {
       const dt = new Date(iso);
@@ -1949,10 +2160,37 @@
     }
 
     async function api(url, opts = {}) {
-      const res = await fetch(url, opts);
+      let res;
+      try {
+        res = await fetch(url, opts);
+      } catch (netErr) {
+        state.apiOnline = false;
+        updateDbSourceBadge();
+        throw netErr;
+      }
+      state.apiOnline = true;
+      updateDbSourceBadge();
       if (res.status === 401) { window.location.href = '/login'; throw new Error('Unauthorized'); }
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.error || 'Request failed');
+      const rawText = await res.text().catch(() => '');
+      let data = {};
+      if (rawText) {
+        try {
+          const parsed = JSON.parse(rawText);
+          if (parsed && typeof parsed === 'object') data = parsed;
+        } catch {}
+      }
+      if (!res.ok) {
+        const msg = (data.error || data.message || '').toString().trim();
+        if (msg) throw new Error(msg);
+        const ct = (res.headers.get('content-type') || '').toLowerCase();
+        if (ct.includes('text/plain')) {
+          const clean = rawText.trim();
+          if (clean && clean.length <= 200 && !/[<>]/.test(clean) && !/\bat\s+\S+\(/.test(clean)) {
+            throw new Error(clean);
+          }
+        }
+        throw new Error(`Request failed (HTTP ${res.status})`);
+      }
       return data;
     }
 
@@ -2077,16 +2315,29 @@
     async function init() {
       applyPrefs();
       renderSwatches();
+      const scope = localStorage.getItem('lb_login_scope') || '';
+      if (scope.endsWith(':sqlite')) {
+        state.dialect = 'sqlite';
+        const lbl = document.getElementById('storageLabel');
+        if (lbl) lbl.textContent = 'Local SQLite';
+        updateDbSourceBadge();
+      }
       const hasCache = loadWorkspaceCache();
       if (!hasCache) renderSkeletonRows();
       try {
         const boot = await api('/api/bootstrap');
+        const prevScope = localStorage.getItem('lb_login_scope') || '';
         state.username = boot.user.username || '';
         state.dialect = boot.user.dialect || 'sqlite';
-        localStorage.setItem('lb_login_scope', `${state.username}:${state.dialect}`);
+        const nextScope = `${state.username}:${state.dialect}`;
+        if (prevScope && prevScope !== nextScope) {
+          clearWorkspaceCaches();
+        }
+        localStorage.setItem('lb_login_scope', nextScope);
         document.getElementById('navUsername').textContent = boot.user.username;
         document.getElementById('storageLabel').textContent = boot.storage_label || 'Postgres';
         document.getElementById('attachmentField').style.display = state.dialect === 'postgres' ? 'none' : 'block';
+        updateDbSourceBadge();
         if (boot.user.must_change_password) {
           toast('Please update your temporary password in Settings.');
         }
@@ -2141,16 +2392,16 @@
         sb.innerHTML = '<div class="sb-empty sb-hide">No categories yet</div>';
       } else {
         sb.innerHTML = state.categories.map(c => `
-          <button class="sb-item ${state.categoryId === c.id ? 'active' : ''}" onclick="filterByCategory('${c.id}')">
+          <button class="sb-item ${state.categoryId === c.id ? 'active' : ''}" data-action="filter-category" data-id="${esc(c.id)}">
             <span class="sb-item-left">
-              <span class="dot" style="background:${esc(c.color)}"></span>
+              <span class="dot" style="background:${safeHexColor(c.color)}"></span>
               <span class="sb-item-label sb-hide">${esc(c.name)}</span>
             </span>
             <span class="sb-item-right sb-hide">
-              <span class="sb-edit-btn" onclick="event.stopPropagation(); openCategoryModal('${c.id}')" title="Edit">
+              <span class="sb-edit-btn" data-action="edit-category" data-id="${esc(c.id)}" title="Edit">
                 <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/></svg>
               </span>
-              <span class="sb-count">${c.log_count || 0}</span>
+              <span class="sb-count">${Number(c.log_count) || 0}</span>
             </span>
           </button>
         `).join('');
@@ -2158,12 +2409,18 @@
 
       const bulkCatList = document.getElementById('bulkCatPopList');
       if (bulkCatList) {
-        bulkCatList.innerHTML = `<button type="button" class="bulk-pop-item" onclick="selectBulkCategory(null)"><span class="dot" style="background:var(--text-dim)"></span><span>Uncategorized</span></button>` +
-          state.categories.map(c => `<button type="button" class="bulk-pop-item" onclick="selectBulkCategory('${c.id}')"><span class="dot" style="background:${esc(c.color)}"></span><span>${esc(c.name)}</span></button>`).join('');
+        bulkCatList.innerHTML = `<button type="button" class="bulk-pop-item" data-action="bulk-category" data-id=""><span class="dot" style="background:var(--text-dim)"></span><span>Uncategorized</span></button>` +
+          state.categories.map(c => `<button type="button" class="bulk-pop-item" data-action="bulk-category" data-id="${esc(c.id)}"><span class="dot" style="background:${safeHexColor(c.color)}"></span><span>${esc(c.name)}</span></button>`).join('');
       }
       state.categories.forEach(c => {
-        sel.insertAdjacentHTML('beforeend', `<option value="${c.id}">${esc(c.name)}</option>`);
-        logSel.insertAdjacentHTML('beforeend', `<option value="${c.id}">${esc(c.name)}</option>`);
+        const opt1 = document.createElement('option');
+        opt1.value = c.id;
+        opt1.textContent = c.name;
+        sel.appendChild(opt1);
+        const opt2 = document.createElement('option');
+        opt2.value = c.id;
+        opt2.textContent = c.name;
+        logSel.appendChild(opt2);
       });
       sel.value = curFilter;
 
@@ -2171,12 +2428,12 @@
       if (sCatList) {
         sCatList.innerHTML = state.categories.length ? state.categories.map(c => `
           <div class="taxonomy-row">
-            <span class="cat-pill"><span class="dot" style="background:${esc(c.color)}"></span>${esc(c.name)} <span class="sb-count">(${c.log_count || 0})</span></span>
+            <span class="cat-pill"><span class="dot" style="background:${safeHexColor(c.color)}"></span>${esc(c.name)} <span class="sb-count">(${Number(c.log_count) || 0})</span></span>
             <div style="display:flex;gap:4px">
-              <button type="button" class="icon-action-btn" onclick="openCategoryModal('${c.id}')" title="Edit">
+              <button type="button" class="icon-action-btn" data-action="edit-category" data-id="${esc(c.id)}" title="Edit">
                 <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/></svg>
               </button>
-              <button type="button" class="icon-action-btn danger" onclick="deleteCategoryDirect('${c.id}', '${esc(c.name)}')" title="Delete">
+              <button type="button" class="icon-action-btn danger" data-action="delete-category" data-id="${esc(c.id)}" data-name="${esc(c.name)}" title="Delete">
                 <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></svg>
               </button>
             </div>
@@ -2193,22 +2450,27 @@
     function renderTagsUI() {
       const sb = document.getElementById('sbTags');
       const dl = document.getElementById('tagSuggestions');
-      dl.innerHTML = state.tags.map(t => `<option value="${esc(t.name)}">`).join('');
+      dl.innerHTML = '';
+      state.tags.forEach(t => {
+        const opt = document.createElement('option');
+        opt.value = t.name;
+        dl.appendChild(opt);
+      });
 
       if (!state.tags.length) {
         sb.innerHTML = '<div class="sb-empty sb-hide">Add tags to organize logs</div>';
       } else {
         sb.innerHTML = state.tags.map(t => `
-          <button class="sb-item ${state.tagId === t.id ? 'active' : ''}" onclick="filterByTag('${t.id}')">
+          <button class="sb-item ${state.tagId === t.id ? 'active' : ''}" data-action="filter-tag" data-id="${esc(t.id)}">
             <span class="sb-item-left">
-              <span class="mono" style="color:${esc(t.color)};font-weight:700">#</span>
+              <span class="mono" style="color:${safeHexColor(t.color)};font-weight:700">#</span>
               <span class="sb-item-label sb-hide mono">${esc(t.name)}</span>
             </span>
             <span class="sb-item-right sb-hide">
-              <span class="sb-edit-btn" onclick="event.stopPropagation(); openTagModal('${t.id}')" title="Edit">
+              <span class="sb-edit-btn" data-action="edit-tag" data-id="${esc(t.id)}" title="Edit">
                 <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/></svg>
               </span>
-              <span class="sb-count">${t.log_count || 0}</span>
+              <span class="sb-count">${Number(t.log_count) || 0}</span>
             </span>
           </button>
         `).join('');
@@ -2218,12 +2480,12 @@
       if (sTagList) {
         sTagList.innerHTML = state.tags.length ? state.tags.map(t => `
           <div class="taxonomy-row">
-            <span class="mono" style="font-size:0.84rem"><span style="color:${esc(t.color)};font-weight:700">#</span>${esc(t.name)} <span class="sb-count">(${t.log_count || 0})</span></span>
+            <span class="mono" style="font-size:0.84rem"><span style="color:${safeHexColor(t.color)};font-weight:700">#</span>${esc(t.name)} <span class="sb-count">(${Number(t.log_count) || 0})</span></span>
             <div style="display:flex;gap:4px">
-              <button type="button" class="icon-action-btn" onclick="openTagModal('${t.id}')" title="Edit">
+              <button type="button" class="icon-action-btn" data-action="edit-tag" data-id="${esc(t.id)}" title="Edit">
                 <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/></svg>
               </button>
-              <button type="button" class="icon-action-btn danger" onclick="deleteTagDirect('${t.id}', '${esc(t.name)}')" title="Delete">
+              <button type="button" class="icon-action-btn danger" data-action="delete-tag" data-id="${esc(t.id)}" data-name="${esc(t.name)}" title="Delete">
                 <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></svg>
               </button>
             </div>
@@ -2233,8 +2495,8 @@
       const bulkTagQuick = document.getElementById('bulkTagQuick');
       if (bulkTagQuick) {
         bulkTagQuick.innerHTML = state.tags.slice(0, 8).map(t => `
-          <button type="button" class="bulk-tag-quick-chip" onclick="onBulkAddTag('${esc(t.name)}')">
-            <span style="color:${esc(t.color)};font-weight:700">#</span>${esc(t.name)}
+          <button type="button" class="bulk-tag-quick-chip" data-action="bulk-add-tag" data-name="${esc(t.name)}">
+            <span style="color:${safeHexColor(t.color)};font-weight:700">#</span>${esc(t.name)}
           </button>
         `).join('');
       }
@@ -2326,6 +2588,43 @@
       renderPagination();
     }
 
+    function renderCardAttachmentsHtml(l) {
+      const atts = state.dialect !== 'postgres' ? getLogAttachments(l) : [];
+      if (!atts.length) return '';
+      if (atts.length === 1) {
+        const a = atts[0];
+        const sz = fmtBytes(a.size);
+        return `<div class="att-list"><a class="att-badge" style="margin-top:0" href="${safeUploadHref(a.path)}" download data-stop-prop="true">📎 ${esc(a.name)}${sz ? ` <span style="color:var(--text-dim)">(${esc(sz)})</span>` : ''}</a></div>`;
+      }
+      const first = atts[0];
+      return `
+        <div class="att-multi-row" data-stop-prop="true">
+          <a class="att-badge att-primary-link" href="${safeUploadHref(first.path)}" download data-stop-prop="true" title="${esc(first.name)}">📎 <span>${esc(first.name)}</span></a>
+          <button type="button" class="att-more-btn" data-action="open-attachments" data-id="${esc(l.id)}">+${atts.length - 1}</button>
+        </div>
+      `;
+    }
+
+    function openAttachmentsModal(logId) {
+      const l = state.logs.find(x => x.id === logId);
+      const atts = (l && state.dialect !== 'postgres') ? getLogAttachments(l) : [];
+      if (!atts.length) return;
+      document.getElementById('attachmentsModalTitle').textContent = `${t('attachments')} (${atts.length})`;
+      document.getElementById('attachmentsModalList').innerHTML = atts.map(a => {
+        const sz = fmtBytes(a.size);
+        return `
+          <div class="att-item-row" style="margin-top:0;padding:8px 10px">
+            <div style="min-width:0;flex:1">
+              <div class="mono" style="font-size:0.8rem;color:var(--text);word-break:break-word">${esc(a.name)}</div>
+              ${sz ? `<div class="mono" style="font-size:0.7rem;color:var(--text-dim);margin-top:2px">${esc(sz)}</div>` : ''}
+            </div>
+            <a class="btn btn-sm" href="${safeUploadHref(a.path)}" download style="text-decoration:none;flex-shrink:0">${esc(t('download'))}</a>
+          </div>
+        `;
+      }).join('');
+      openModal('attachmentsModal');
+    }
+
     function renderLogs() {
       const tbody = document.getElementById('logsTbody');
       const mobile = document.getElementById('mobileCards');
@@ -2341,33 +2640,31 @@
 
       tbody.innerHTML = state.logs.map(l => {
         const catHtml = l.category_name
-          ? `<span class="cat-pill"><span class="dot" style="background:${esc(l.category_color)}"></span>${esc(l.category_name)}</span>`
+          ? `<span class="cat-pill"><span class="dot" style="background:${safeHexColor(l.category_color)}"></span>${esc(l.category_name)}</span>`
           : `<span style="color:var(--text-dim)">—</span>`;
         const tagsHtml = (l.tags && l.tags.length)
-          ? l.tags.map(t => `<span class="tag-chip-inline" onclick="filterByTag('${t.id}')"><span style="color:${esc(t.color)}">#</span>${esc(t.name)}</span>`).join('')
+          ? l.tags.map(t => `<span class="tag-chip-inline" data-action="filter-tag" data-id="${esc(t.id)}"><span style="color:${safeHexColor(t.color)}">#</span>${esc(t.name)}</span>`).join('')
           : `<span style="color:var(--text-dim)">—</span>`;
-        const atts = getLogAttachments(l);
-        const attHtml = (state.dialect !== 'postgres' && atts.length > 0)
-          ? `<div class="att-badge">📎 ${esc(atts[0].name)}${atts.length > 1 ? ` <span style="opacity:.8">+${atts.length - 1}</span>` : ''}</div>` : '';
+        const attHtml = renderCardAttachmentsHtml(l);
         return `
           <tr class="${l.pinned ? 'pinned-row' : ''}">
-            <td><input type="checkbox" ${state.selected.has(l.id) ? 'checked' : ''} onchange="toggleSelect('${l.id}', this.checked)"></td>
+            <td><input type="checkbox" ${state.selected.has(l.id) ? 'checked' : ''} data-action="toggle-select" data-id="${esc(l.id)}"></td>
             <td>
-              <button class="pin-btn ${l.pinned ? 'pinned' : ''}" onclick="togglePin('${l.id}')" title="${l.pinned ? 'Unpin' : 'Pin'}">
+              <button class="pin-btn ${l.pinned ? 'pinned' : ''}" data-action="toggle-pin" data-id="${esc(l.id)}" title="${l.pinned ? 'Unpin' : 'Pin'}">
                 <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/></svg>
               </button>
             </td>
             <td>${catHtml}</td>
-            <td class="msg-cell" onclick="openDetail('${l.id}')">
+            <td class="msg-cell" data-action="open-detail" data-id="${esc(l.id)}">
               <div class="msg-text" dir="auto">${esc(l.message)}</div>
               ${attHtml}
             </td>
             <td><div class="tags-cell">${tagsHtml}</div></td>
-            <td class="time-cell" title="${new Date(l.created_at).toLocaleString()}">${relTime(l.created_at)}</td>
+            <td class="time-cell" title="${esc(new Date(l.created_at).toLocaleString())}">${esc(relTime(l.created_at))}</td>
             <td style="text-align:end">
               <div class="dropdown" style="display:inline-block">
-                <button class="icon-btn" onclick="toggleMenu('act-${l.id}')">&#8942;</button>
-                <div class="dropdown-menu" id="act-${l.id}">
+                <button class="icon-btn" data-action="toggle-menu" data-menu-id="act-${esc(l.id)}">&#8942;</button>
+                <div class="dropdown-menu" id="act-${esc(l.id)}">
                   ${renderActionMenuItems(l)}
                 </div>
               </div>
@@ -2378,35 +2675,33 @@
 
       mobile.innerHTML = state.logs.map(l => {
         const catHtml = l.category_name
-          ? `<span class="cat-pill"><span class="dot" style="background:${esc(l.category_color)}"></span>${esc(l.category_name)}</span>`
+          ? `<span class="cat-pill"><span class="dot" style="background:${safeHexColor(l.category_color)}"></span>${esc(l.category_name)}</span>`
           : `<span style="color:var(--text-dim)">Uncategorized</span>`;
         const tagsHtml = (l.tags || []).map(t =>
-          `<span class="tag-chip-inline" onclick="filterByTag('${t.id}')"><span style="color:${esc(t.color)}">#</span>${esc(t.name)}</span>`
+          `<span class="tag-chip-inline" data-action="filter-tag" data-id="${esc(t.id)}"><span style="color:${safeHexColor(t.color)}">#</span>${esc(t.name)}</span>`
         ).join('');
-        const atts = getLogAttachments(l);
-        const attHtml = (state.dialect !== 'postgres' && atts.length > 0)
-          ? `<span class="att-badge" style="margin-top:0">📎 ${esc(atts[0].name)}${atts.length > 1 ? ` +${atts.length - 1}` : ''}</span>` : '<span></span>';
+        const attHtml = renderCardAttachmentsHtml(l) || '<span></span>';
         return `
           <div class="m-card ${l.pinned ? 'pinned-row' : ''}">
             <div class="m-card-head">
               <div class="m-card-meta">
-                <input type="checkbox" ${state.selected.has(l.id) ? 'checked' : ''} onchange="toggleSelect('${l.id}', this.checked)">
-                <button class="pin-btn ${l.pinned ? 'pinned' : ''}" onclick="togglePin('${l.id}')" title="${l.pinned ? 'Unpin' : 'Pin'}">
+                <input type="checkbox" ${state.selected.has(l.id) ? 'checked' : ''} data-action="toggle-select" data-id="${esc(l.id)}">
+                <button class="pin-btn ${l.pinned ? 'pinned' : ''}" data-action="toggle-pin" data-id="${esc(l.id)}" title="${l.pinned ? 'Unpin' : 'Pin'}">
                   <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/></svg>
                 </button>
                 ${catHtml}
               </div>
               <div class="dropdown">
-                <button class="icon-btn" onclick="toggleMenu('mact-${l.id}')">&#8942;</button>
-                <div class="dropdown-menu" id="mact-${l.id}">
+                <button class="icon-btn" data-action="toggle-menu" data-menu-id="mact-${esc(l.id)}">&#8942;</button>
+                <div class="dropdown-menu" id="mact-${esc(l.id)}">
                   ${renderActionMenuItems(l)}
                 </div>
               </div>
             </div>
-            <div class="m-card-msg" dir="auto" onclick="openDetail('${l.id}')">${esc(l.message)}</div>
+            <div class="m-card-msg" dir="auto" data-action="open-detail" data-id="${esc(l.id)}">${esc(l.message)}</div>
             ${tagsHtml ? `<div class="m-card-tags">${tagsHtml}</div>` : ''}
             <div class="m-card-foot">
-              <span class="time-cell">${relTime(l.created_at)}</span>
+              <span class="time-cell">${esc(relTime(l.created_at))}</span>
               ${attHtml}
             </div>
           </div>
@@ -2416,26 +2711,26 @@
 
     function renderActionMenuItems(l) {
       return `
-        <button class="dd-item" onclick="openDetail('${l.id}'); closeMenus()">
+        <button class="dd-item" data-action="open-detail" data-id="${esc(l.id)}" data-close-menus="true">
           <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>
-          <span>${t('viewDetails')}</span>
+          <span>${esc(t('viewDetails'))}</span>
         </button>
-        <button class="dd-item" onclick="copyLogMessage('${l.id}'); closeMenus()">
+        <button class="dd-item" data-action="copy-log" data-id="${esc(l.id)}">
           <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>
-          <span>${t('copy')}</span>
+          <span>${esc(t('copy'))}</span>
         </button>
-        <button class="dd-item" onclick="togglePin('${l.id}'); closeMenus()">
+        <button class="dd-item" data-action="pin-log-menu" data-id="${esc(l.id)}">
           <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/></svg>
-          <span>${l.pinned ? t('unpin') : t('pin')}</span>
+          <span>${esc(l.pinned ? t('unpin') : t('pin'))}</span>
         </button>
-        <button class="dd-item" onclick="openLogModal('${l.id}'); closeMenus()">
+        <button class="dd-item" data-action="edit-log" data-id="${esc(l.id)}">
           <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/></svg>
-          <span>${t('edit')}</span>
+          <span>${esc(t('edit'))}</span>
         </button>
         <div class="dd-sep"></div>
-        <button class="dd-item danger" onclick="deleteLog('${l.id}'); closeMenus()">
+        <button class="dd-item danger" data-action="delete-log" data-id="${esc(l.id)}">
           <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></svg>
-          <span>${t('delete')}</span>
+          <span>${esc(t('delete'))}</span>
         </button>
       `;
     }
@@ -2451,11 +2746,11 @@
 
       const pages = Math.max(1, Math.ceil(state.total / state.perPage));
       const wrap = document.getElementById('pageBtns');
-      let html = `<button class="btn btn-sm" ${state.page <= 1 ? 'disabled' : ''} onclick="goPage(${state.page - 1})">&lsaquo; Prev</button>`;
+      let html = `<button class="btn btn-sm" ${state.page <= 1 ? 'disabled' : ''} data-action="go-page" data-page="${state.page - 1}">&lsaquo; Prev</button>`;
       for (let p = 1; p <= pages && p <= 7; p++) {
-        html += `<button class="page-num ${p === state.page ? 'active' : ''}" onclick="goPage(${p})">${p}</button>`;
+        html += `<button class="page-num ${p === state.page ? 'active' : ''}" data-action="go-page" data-page="${p}">${p}</button>`;
       }
-      html += `<button class="btn btn-sm" ${state.page >= pages ? 'disabled' : ''} onclick="goPage(${state.page + 1})">Next &rsaquo;</button>`;
+      html += `<button class="btn btn-sm" ${state.page >= pages ? 'disabled' : ''} data-action="go-page" data-page="${state.page + 1}">Next &rsaquo;</button>`;
       wrap.innerHTML = html;
     }
 
@@ -2552,11 +2847,36 @@
     }
     function buildSelectedJSONPayload(sel) {
       const usedCatIDs = new Set(sel.map(l => l.category_id).filter(Boolean));
-      const usedCategories = state.categories.filter(c => usedCatIDs.has(c.id));
+      const usedCategories = state.categories
+        .filter(c => usedCatIDs.has(c.id))
+        .map(c => ({ id: c.id, name: c.name, color: c.color || '#3b82f6' }));
+      const catColorById = new Map(state.categories.map(c => [c.id, c.color]));
+      const tagColorById = new Map(state.tags.map(t => [t.id, t.color]));
+      const tagColorByName = new Map(state.tags.map(t => [String(t.name || '').toLowerCase(), t.color]));
+      const usedTagsMap = new Map();
+      const enrichedLogs = sel.map(l => {
+        const tagColors = {};
+        (l.tags || []).forEach(t => {
+          const name = typeof t === 'string' ? t : (t.name || '');
+          const id = (typeof t === 'object' && t.id) ? t.id : '';
+          const color = (typeof t === 'object' && t.color) || tagColorById.get(id) || tagColorByName.get(name.toLowerCase()) || '#64748b';
+          if (name) {
+            tagColors[name] = color;
+            const key = id || name.toLowerCase();
+            if (!usedTagsMap.has(key)) usedTagsMap.set(key, { id, name, color });
+          }
+        });
+        return {
+          ...l,
+          category_color: l.category_color || catColorById.get(l.category_id) || '',
+          tag_colors: tagColors
+        };
+      });
       return {
         exported_at: new Date().toISOString(),
         categories: usedCategories,
-        logs: sel
+        tags: Array.from(usedTagsMap.values()),
+        logs: enrichedLogs
       };
     }
     async function writeToClipboard(text) {
@@ -2614,17 +2934,35 @@
     function exportSelectedCSV() {
       const sel = getSelectedLogs();
       if (!sel.length) return;
-      const csvEsc = v => `"${String(v ?? '').replace(/"/g, '""')}"`;
-      const header = ['id', 'category', 'tags', 'pinned', 'message', 'created_at', 'updated_at'].join(',');
-      const rows = sel.map(l => [
-        csvEsc(l.id),
-        csvEsc(l.category_name || ''),
-        csvEsc((l.tags || []).map(t => t.name).join(',')),
-        l.pinned ? 'true' : 'false',
-        csvEsc(l.message),
-        csvEsc(l.created_at),
-        csvEsc(l.updated_at)
-      ].join(','));
+      const csvEsc = v => {
+        const s = String(v ?? '');
+        const neutralized = /^[=+\-@\t\r]/.test(s) ? "'" + s : s;
+        return `"${neutralized.replace(/"/g, '""')}"`;
+      };
+      const catColorById = new Map(state.categories.map(c => [c.id, c.color]));
+      const tagColorById = new Map(state.tags.map(t => [t.id, t.color]));
+      const tagColorByName = new Map(state.tags.map(t => [String(t.name || '').toLowerCase(), t.color]));
+      const header = ['id', 'category', 'category_color', 'tags', 'tag_colors', 'pinned', 'message', 'created_at', 'updated_at'].join(',');
+      const rows = sel.map(l => {
+        const tagList = l.tags || [];
+        const tagColorsStr = tagList.map(t => {
+          const name = typeof t === 'string' ? t : (t.name || '');
+          const id = (typeof t === 'object' && t.id) ? t.id : '';
+          const color = (typeof t === 'object' && t.color) || tagColorById.get(id) || tagColorByName.get(name.toLowerCase()) || '';
+          return name && color ? `${name}:${color}` : '';
+        }).filter(Boolean).join('|');
+        return [
+          csvEsc(l.id),
+          csvEsc(l.category_name || ''),
+          csvEsc(l.category_color || catColorById.get(l.category_id) || ''),
+          csvEsc(tagList.map(t => typeof t === 'string' ? t : t.name).join('|')),
+          csvEsc(tagColorsStr),
+          l.pinned ? 'true' : 'false',
+          csvEsc(l.message),
+          csvEsc(l.created_at),
+          csvEsc(l.updated_at)
+        ].join(',');
+      });
       downloadBlob(`logs_selected_${Date.now()}.csv`, [header, ...rows].join('\n'), 'text/csv;charset=utf-8');
     }
     async function bulkDelete() {
@@ -2634,6 +2972,52 @@
     }
 
     /* Log Modal */
+    function getLogAttachments(l) {
+      if (!l) return [];
+      if (Array.isArray(l.attachments) && l.attachments.length) return l.attachments;
+      if (l.attachment_name && l.attachment_path) {
+        return [{ id: '', name: l.attachment_name, path: l.attachment_path, size: l.attachment_size || 0 }];
+      }
+      return [];
+    }
+
+    function fmtBytes(bytes) {
+      if (!bytes || bytes <= 0) return '';
+      if (bytes < 1024) return `${bytes} B`;
+      if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+      return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+    }
+
+    function renderExistingAttachments(log) {
+      const attWrap = document.getElementById('existingAttachmentWrap');
+      const atts = (state.dialect !== 'postgres' && log) ? getLogAttachments(log) : [];
+      if (!atts.length) {
+        attWrap.style.display = 'none';
+        attWrap.innerHTML = '';
+        return;
+      }
+      attWrap.style.display = 'block';
+      attWrap.innerHTML = atts.map(a => {
+        const sizeTxt = fmtBytes(a.size);
+        return `<div class="att-item-row">
+          <a href="${safeUploadHref(a.path)}" download style="color:var(--primary);text-decoration:none;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(a.name)}${sizeTxt ? ` <span style="color:var(--text-dim)">(${esc(sizeTxt)})</span>` : ''}</a>
+          <button type="button" class="btn btn-sm btn-danger" data-action="remove-attachment" data-log-id="${esc(log.id)}" data-att-id="${esc(a.id || '')}">Remove</button>
+        </div>`;
+      }).join('');
+    }
+
+    document.getElementById('logAttachmentFile').addEventListener('change', (e) => {
+      const pending = document.getElementById('pendingAttachmentWrap');
+      const files = Array.from(e.target.files || []);
+      if (!files.length) {
+        pending.style.display = 'none';
+        pending.textContent = '';
+      } else {
+        pending.style.display = 'block';
+        pending.textContent = `${files.length} file${files.length === 1 ? '' : 's'} ready to upload: ${files.map(f => f.name).join(', ')}`;
+      }
+    });
+
     function openLogModal(id = null) {
       if (!state.categories.length) {
         toast('Create a category first');
@@ -2649,11 +3033,15 @@
       document.getElementById('logPinned').checked = log ? !!log.pinned : false;
       document.getElementById('attachmentField').style.display = state.dialect === 'postgres' ? 'none' : 'block';
       document.getElementById('logAttachmentFile').value = '';
-      state.pendingFiles = [];
-      renderPendingFiles();
+      const pending = document.getElementById('pendingAttachmentWrap');
+      pending.style.display = 'none';
+      pending.textContent = '';
       renderExistingAttachments(log);
 
       state.modalTags = log ? (log.tags || []).map(t => t.name) : [];
+      state.showAllModalTags = false;
+      const chipInp = document.getElementById('tagChipInput');
+      if (chipInp) chipInp.value = '';
       renderModalTags();
       openModal('logModal');
     }
@@ -2665,38 +3053,101 @@
       state.modalTags.forEach((name, idx) => {
         const chip = document.createElement('span');
         chip.className = 'chip';
-        chip.innerHTML = `#${esc(name)} <button type="button" onclick="removeModalTag(${idx})">&times;</button>`;
+        chip.appendChild(document.createTextNode(`#${name} `));
+        const rmBtn = document.createElement('button');
+        rmBtn.type = 'button';
+        rmBtn.textContent = '×';
+        rmBtn.addEventListener('click', () => removeModalTag(idx));
+        chip.appendChild(rmBtn);
         box.insertBefore(chip, inp);
       });
 
       const exWrap = document.getElementById('existingTagsWrap');
-      if (!state.tags.length) {
+      const rawQuery = (inp.value || '').replace(/^#/, '').trim();
+      const q = rawQuery.toLowerCase();
+      const unselected = state.tags
+        .filter(tg => !state.modalTags.some(n => n.toLowerCase() === tg.name.toLowerCase()))
+        .sort((a, b) => ((b.log_count || 0) - (a.log_count || 0)));
+      const maxCollapsed = 8;
+      const list = q
+        ? unselected.filter(tg => tg.name.toLowerCase().includes(q)).slice(0, maxCollapsed)
+        : (state.showAllModalTags ? unselected : unselected.slice(0, maxCollapsed));
+      const exactExists = q && state.tags.some(tg => tg.name.toLowerCase() === q);
+
+      exWrap.innerHTML = '';
+      if (!list.length && !(rawQuery && !exactExists) && !(!q && unselected.length > maxCollapsed)) {
         exWrap.style.display = 'none';
       } else {
         exWrap.style.display = 'flex';
-        exWrap.innerHTML = `<span>Existing:</span>` + state.tags.map(t => {
-          const active = state.modalTags.some(n => n.toLowerCase() === t.name.toLowerCase());
-          return `<button type="button" class="existing-tag-btn ${active ? 'selected' : ''}" onclick="toggleExistingTag('${esc(t.name)}')"><span style="color:${esc(t.color)}">#</span>${esc(t.name)}</button>`;
-        }).join('');
+        const lbl = document.createElement('span');
+        lbl.textContent = q ? t('matchingTags') : t('suggestedTags');
+        exWrap.appendChild(lbl);
+        if (rawQuery && !exactExists) {
+          const addBtn = document.createElement('button');
+          addBtn.type = 'button';
+          addBtn.className = 'existing-tag-btn';
+          addBtn.style.borderColor = 'var(--primary)';
+          addBtn.style.color = 'var(--primary)';
+          addBtn.textContent = `+ #${rawQuery}`;
+          addBtn.addEventListener('click', addModalTagFromInput);
+          exWrap.appendChild(addBtn);
+        }
+        list.forEach(tg => {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'existing-tag-btn';
+          const hash = document.createElement('span');
+          hash.style.color = safeHexColor(tg.color);
+          hash.textContent = '#';
+          btn.appendChild(hash);
+          btn.appendChild(document.createTextNode(tg.name));
+          btn.addEventListener('click', () => toggleExistingTag(tg.name));
+          exWrap.appendChild(btn);
+        });
+        const remaining = unselected.length - maxCollapsed;
+        if (!q && remaining > 0) {
+          const moreBtn = document.createElement('button');
+          moreBtn.type = 'button';
+          moreBtn.className = 'existing-tag-btn';
+          moreBtn.style.color = 'var(--primary)';
+          moreBtn.textContent = state.showAllModalTags ? t('showLess') : `+${remaining} ${t('moreCount')}`;
+          moreBtn.addEventListener('click', toggleAllModalTags);
+          exWrap.appendChild(moreBtn);
+        }
       }
+    }
+    function toggleAllModalTags() {
+      state.showAllModalTags = !state.showAllModalTags;
+      renderModalTags();
+    }
+    function addModalTagFromInput() {
+      const inp = document.getElementById('tagChipInput');
+      if (!inp) return;
+      const val = inp.value.replace(/^#/, '').replace(/,/g, '').trim();
+      if (val && !state.modalTags.some(n => n.toLowerCase() === val.toLowerCase())) {
+        state.modalTags.push(val);
+      }
+      inp.value = '';
+      renderModalTags();
     }
     function toggleExistingTag(name) {
       const idx = state.modalTags.findIndex(n => n.toLowerCase() === name.toLowerCase());
       if (idx >= 0) state.modalTags.splice(idx, 1);
       else state.modalTags.push(name);
+      const inp = document.getElementById('tagChipInput');
+      if (inp && inp.value.trim()) inp.value = '';
       renderModalTags();
     }
     function removeModalTag(idx) { state.modalTags.splice(idx, 1); renderModalTags(); }
 
+    document.getElementById('tagChipInput').addEventListener('input', () => {
+      renderModalTags();
+    });
+
     document.getElementById('tagChipInput').addEventListener('keydown', (e) => {
       if (e.key === 'Enter' || e.key === ',') {
         e.preventDefault();
-        const val = e.target.value.replace(/^#/, '').replace(/,/g, '').trim();
-        if (val && !state.modalTags.some(t => t.toLowerCase() === val.toLowerCase())) {
-          state.modalTags.push(val);
-          renderModalTags();
-        }
-        e.target.value = '';
+        addModalTagFromInput();
       }
     });
 
@@ -2723,11 +3174,13 @@
           ? await api(`/api/logs/${state.editingLogId}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) })
           : await api('/api/logs', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
 
-        if (state.dialect !== 'postgres' && state.pendingFiles && state.pendingFiles.length > 0) {
+        const fileInput = document.getElementById('logAttachmentFile');
+        if (state.dialect !== 'postgres' && fileInput.files.length > 0) {
           const fd = new FormData();
-          state.pendingFiles.forEach(f => fd.append('files', f));
+          for (const f of fileInput.files) {
+            fd.append('file', f);
+          }
           await api(`/api/logs/${saved.id}/attachments`, { method: 'POST', body: fd });
-          state.pendingFiles = [];
         }
 
         closeModal('logModal');
@@ -2740,71 +3193,14 @@
       }
     }
 
-    function getLogAttachments(l) {
-      if (!l) return [];
-      if (Array.isArray(l.attachments) && l.attachments.length > 0) return l.attachments;
-      if (l.attachment_name && l.attachment_path) {
-        return [{ id: '', name: l.attachment_name, path: l.attachment_path, size: l.attachment_size || 0 }];
-      }
-      return [];
-    }
-    function formatFileSize(bytes) {
-      if (!bytes || bytes <= 0) return '';
-      if (bytes < 1024) return bytes + ' B';
-      if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + ' KB';
-      return (bytes / (1024 * 1024)).toFixed(1) + ' MB';
-    }
-    function onPendingFilesSelected(inp) {
-      if (!state.pendingFiles) state.pendingFiles = [];
-      for (const f of inp.files) state.pendingFiles.push(f);
-      inp.value = '';
-      renderPendingFiles();
-    }
-    function removePendingFile(idx) {
-      if (!state.pendingFiles) return;
-      state.pendingFiles.splice(idx, 1);
-      renderPendingFiles();
-    }
-    function renderPendingFiles() {
-      const wrap = document.getElementById('pendingFilesWrap');
-      if (!wrap) return;
-      if (!state.pendingFiles || !state.pendingFiles.length) {
-        wrap.style.display = 'none';
-        wrap.innerHTML = '';
-        return;
-      }
-      wrap.style.display = 'flex';
-      wrap.innerHTML = state.pendingFiles.map((f, i) => `
-        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 10px;border:1px solid var(--border);border-radius:7px;background:var(--surface-2);font-size:0.78rem">
-          <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">📎 ${esc(f.name)} <span style="color:var(--text-dim)">(${formatFileSize(f.size)})</span></span>
-          <button type="button" class="icon-action-btn danger" onclick="removePendingFile(${i})" title="Remove">&times;</button>
-        </div>
-      `).join('');
-    }
-    function renderExistingAttachments(log) {
-      const attWrap = document.getElementById('existingAttachmentWrap');
-      if (!attWrap) return;
-      const atts = state.dialect !== 'postgres' ? getLogAttachments(log) : [];
-      if (!atts.length) {
-        attWrap.style.display = 'none';
-        attWrap.innerHTML = '';
-        return;
-      }
-      attWrap.style.display = 'flex';
-      attWrap.innerHTML = atts.map(a => `
-        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 10px;border:1px solid var(--border);border-radius:7px;background:var(--surface-2)">
-          <a href="/uploads/${esc(a.path)}" target="_blank" style="color:var(--primary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-decoration:none">📎 ${esc(a.name)}${a.size ? ` <span style="color:var(--text-dim)">(${formatFileSize(a.size)})</span>` : ''}</a>
-          <button type="button" class="btn btn-sm btn-danger" onclick="removeAttachment('${log.id}', '${a.id || ''}')">Remove</button>
-        </div>
-      `).join('');
-    }
-
-    async function removeAttachment(logId, attId) {
-      const url = attId ? `/api/logs/${logId}/attachments/${attId}` : `/api/logs/${logId}/attachments`;
-      const res = await api(url, { method: 'DELETE' });
-      if (res && res.log) {
-        const idx = state.logs.findIndex(x => x.id === logId);
-        if (idx >= 0) state.logs[idx] = res.log;
+    async function removeAttachment(logId, attId = '') {
+      const endpoint = attId
+        ? `/api/logs/${logId}/attachments/${encodeURIComponent(attId)}`
+        : `/api/logs/${logId}/attachments`;
+      const res = await api(endpoint, { method: 'DELETE' });
+      const idx = state.logs.findIndex(x => x.id === logId);
+      if (idx >= 0 && res && res.log) {
+        state.logs[idx] = res.log;
         renderExistingAttachments(res.log);
       } else {
         document.getElementById('existingAttachmentWrap').style.display = 'none';
@@ -2837,26 +3233,27 @@
       if (!l) return;
       state.detailLog = l;
       const cat = l.category_name
-        ? `<span class="cat-pill"><span class="dot" style="background:${esc(l.category_color)}"></span>${esc(l.category_name)}</span>`
-        : t('uncategorized');
-      const tags = (l.tags || []).map(t => `<span class="mono" style="color:${esc(t.color)};margin-inline-end:8px">#${esc(t.name)}</span>`).join('') || t('none');
+        ? `<span class="cat-pill"><span class="dot" style="background:${safeHexColor(l.category_color)}"></span>${esc(l.category_name)}</span>`
+        : esc(t('uncategorized'));
+      const tags = (l.tags || []).map(t => `<span class="mono" style="color:${safeHexColor(t.color)};margin-inline-end:8px">#${esc(t.name)}</span>`).join('') || esc(t('none'));
       document.getElementById('detailMeta').innerHTML = `
-        <div class="detail-k">${t('category')}</div><div>${cat}</div>
-        <div class="detail-k">${t('created')}</div><div class="mono">${new Date(l.created_at).toLocaleString()}</div>
-        <div class="detail-k">${t('status')}</div><div>${l.pinned ? `<span style="color:var(--amber)">${t('pinnedToTop')}</span>` : t('standard')}</div>
-        <div class="detail-k">${t('tags')}</div><div>${tags}</div>
+        <div class="detail-k">${esc(t('category'))}</div><div>${cat}</div>
+        <div class="detail-k">${esc(t('created'))}</div><div class="mono">${esc(new Date(l.created_at).toLocaleString())}</div>
+        <div class="detail-k">${esc(t('status'))}</div><div>${l.pinned ? `<span style="color:var(--amber)">${esc(t('pinnedToTop'))}</span>` : esc(t('standard'))}</div>
+        <div class="detail-k">${esc(t('tags'))}</div><div>${tags}</div>
       `;
       const detailMsgEl = document.getElementById('detailMsg');
       detailMsgEl.innerHTML = linkifyText(l.message);
       const att = document.getElementById('detailAttachment');
-      const atts = getLogAttachments(l);
-      if (state.dialect !== 'postgres' && atts.length > 0) {
+      const atts = state.dialect !== 'postgres' ? getLogAttachments(l) : [];
+      if (atts.length) {
         att.style.display = 'flex';
         att.style.flexWrap = 'wrap';
         att.style.gap = '8px';
-        att.innerHTML = atts.map(a =>
-          `<a class="btn btn-sm" href="/uploads/${esc(a.path)}" download>📎 ${esc(a.name)}${a.size ? ` (${formatFileSize(a.size)})` : ''}</a>`
-        ).join('');
+        att.innerHTML = atts.map(a => {
+          const sizeTxt = fmtBytes(a.size);
+          return `<a class="btn btn-sm" href="${safeUploadHref(a.path)}" download>&#128206; ${esc(a.name)}${sizeTxt ? ` (${esc(sizeTxt)})` : ''}</a>`;
+        }).join('');
       } else {
         att.style.display = 'none';
         att.innerHTML = '';
@@ -2885,9 +3282,18 @@
 
     /* Category / Tag Modal */
     function renderSwatches() {
-      document.getElementById('taxSwatches').innerHTML = SWATCHES.map(c =>
-        `<button type="button" class="swatch" style="background:${c}" data-color="${c}" onclick="syncTaxColor('${c}')"></button>`
-      ).join('');
+      const wrap = document.getElementById('taxSwatches');
+      wrap.innerHTML = '';
+      SWATCHES.forEach(raw => {
+        const c = safeHexColor(raw);
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'swatch';
+        btn.style.background = c;
+        btn.dataset.color = c;
+        btn.addEventListener('click', () => syncTaxColor(c));
+        wrap.appendChild(btn);
+      });
     }
     function syncTaxColor(c) {
       document.getElementById('taxColorPicker').value = c;
@@ -2983,13 +3389,14 @@
       const catEl = document.getElementById('statsByCat');
       catEl.innerHTML = byCat.length ? byCat.map(c => {
         const pct = st.total_logs ? Math.round((c.count / st.total_logs) * 100) : 0;
+        const safeColor = safeHexColor(c.category_color);
         return `
-          <div class="bar-row" onclick="filterByCategory('${c.category_id || 'uncategorized'}')">
+          <div class="bar-row" data-action="filter-category" data-id="${esc(c.category_id || 'uncategorized')}">
             <div class="bar-row-head">
-              <span class="cat-pill"><span class="dot" style="background:${esc(c.category_color)}"></span>${esc(c.category_name)}</span>
-              <span>${c.count} <span style="color:var(--text-dim)">(${pct}%)</span></span>
+              <span class="cat-pill"><span class="dot" style="background:${safeColor}"></span>${esc(c.category_name)}</span>
+              <span>${Number(c.count) || 0} <span style="color:var(--text-dim)">(${pct}%)</span></span>
             </div>
-            <div class="bar-track"><div class="bar-fill" style="width:${pct}%;background:${esc(c.category_color)}"></div></div>
+            <div class="bar-track"><div class="bar-fill" style="width:${pct}%;background:${safeColor}"></div></div>
           </div>
         `;
       }).join('') : '<div style="color:var(--text-dim);font-size:0.84rem">No categorized logs yet.</div>';
@@ -2998,13 +3405,14 @@
       const maxTag = Math.max(1, ...byTag.map(t => t.count));
       document.getElementById('statsByTag').innerHTML = byTag.length ? byTag.map(t => {
         const pct = Math.round((t.count / maxTag) * 100);
+        const safeColor = safeHexColor(t.tag_color);
         return `
-          <div class="bar-row" onclick="filterByTag('${t.tag_id}')">
+          <div class="bar-row" data-action="filter-tag" data-id="${esc(t.tag_id)}">
             <div class="bar-row-head">
-              <span class="mono" style="color:${esc(t.tag_color)}">#${esc(t.tag_name)}</span>
-              <span>${t.count}</span>
+              <span class="mono" style="color:${safeColor}">#${esc(t.tag_name)}</span>
+              <span>${Number(t.count) || 0}</span>
             </div>
-            <div class="bar-track"><div class="bar-fill" style="width:${pct}%;background:${esc(t.tag_color)}"></div></div>
+            <div class="bar-track"><div class="bar-fill" style="width:${pct}%;background:${safeColor}"></div></div>
           </div>
         `;
       }).join('') : '<div style="color:var(--text-dim);font-size:0.84rem">No tags assigned yet.</div>';
@@ -3192,7 +3600,7 @@
             <div style="color:var(--text);font-weight:500">${esc(t.name)}</div>
             <div class="mono" style="font-size:0.75rem">${esc(t.token_prefix)}…</div>
           </div>
-          <button class="btn btn-sm btn-danger" onclick="revokeToken('${t.id}')">Revoke</button>
+          <button class="btn btn-sm btn-danger" data-action="revoke-token" data-id="${esc(t.id)}">Revoke</button>
         </div>
       `).join('');
     }
@@ -3237,7 +3645,7 @@
       }
     }
     async function logout() {
-      localStorage.removeItem('lb_login_scope');
+      clearWorkspaceCaches();
       await api('/api/logout', { method: 'POST' });
       window.location.href = '/login';
     }
@@ -3338,9 +3746,20 @@
       if (Date.now() - lastSyncAt >= 3000) silentRefresh();
     });
 
+    window.addEventListener('online', () => { state.apiOnline = true; updateDbSourceBadge(); });
+    window.addEventListener('offline', () => { state.apiOnline = false; updateDbSourceBadge(); });
+
     let sseTimer = null;
     function connectSSE() {
       const es = new EventSource('/api/events');
+      es.onopen = () => {
+        state.apiOnline = true;
+        updateDbSourceBadge();
+      };
+      es.onerror = () => {
+        state.apiOnline = false;
+        updateDbSourceBadge();
+      };
       const refresh = () => {
         clearTimeout(sseTimer);
         sseTimer = setTimeout(() => silentRefresh(), 600);
