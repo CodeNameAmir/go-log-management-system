@@ -65,6 +65,10 @@ type Storer interface {
 	ListLogs(ctx context.Context, f models.Filter) ([]models.Log, int, error)
 	SetAttachment(ctx context.Context, userID, logID, name, path string, size int64) error
 	ClearAttachment(ctx context.Context, userID, logID string) (string, error)
+	AddAttachment(ctx context.Context, userID, logID, name, path string, size int64) (models.LogAttachment, error)
+	ListAttachments(ctx context.Context, userID, logID string) ([]models.LogAttachment, error)
+	DeleteAttachment(ctx context.Context, userID, logID, attachmentID string) (string, error)
+	ClearAllAttachments(ctx context.Context, userID, logID string) ([]string, error)
 
 	// Stats
 	StatsWithFilter(ctx context.Context, userID string, since *time.Time) (models.Stats, error)
@@ -317,6 +321,20 @@ func (db *DB) migrate(ctx context.Context) error {
 			user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
 			PRIMARY KEY (log_id, tag_id)
 		)`,
+		`CREATE TABLE IF NOT EXISTS log_attachments (
+			id TEXT PRIMARY KEY,
+			log_id TEXT NOT NULL REFERENCES logs(id) ON DELETE CASCADE,
+			user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+			name TEXT NOT NULL,
+			path TEXT NOT NULL,
+			size INTEGER NOT NULL DEFAULT 0,
+			created_at DATETIME NOT NULL
+		)`,
+		`INSERT INTO log_attachments (id, log_id, user_id, name, path, size, created_at)
+			SELECT l.id || '-legacy', l.id, l.user_id, l.attachment_name, l.attachment_path, COALESCE(l.attachment_size, 0), l.created_at
+			FROM logs l
+			WHERE l.attachment_path IS NOT NULL AND l.attachment_path <> ''
+			  AND NOT EXISTS (SELECT 1 FROM log_attachments a WHERE a.log_id = l.id AND a.path = l.attachment_path)`,
 		`CREATE TABLE IF NOT EXISTS api_tokens (
 			id TEXT PRIMARY KEY,
 			user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -343,6 +361,7 @@ func (db *DB) migrate(ctx context.Context) error {
 		`CREATE INDEX IF NOT EXISTS idx_logs_user_created ON logs(user_id, pinned DESC, created_at DESC)`,
 		`CREATE INDEX IF NOT EXISTS idx_logs_category ON logs(category_id)`,
 		`CREATE INDEX IF NOT EXISTS idx_log_tags_tag ON log_tags(tag_id)`,
+		`CREATE INDEX IF NOT EXISTS idx_log_attachments_log ON log_attachments(log_id)`,
 		`CREATE INDEX IF NOT EXISTS idx_sessions_token ON sessions(token_hash)`,
 	}
 	for _, s := range stmts {
@@ -961,6 +980,14 @@ func (db *DB) GetLog(ctx context.Context, userID, id string) (models.Log, error)
 			l.Tags = ts
 		}
 	}
+	if db.dialect == "sqlite" {
+		attsMap, err := db.fetchAttachmentsForLogIDs(ctx, userID, []string{l.ID})
+		if err == nil {
+			if as, ok := attsMap[l.ID]; ok {
+				l.Attachments = as
+			}
+		}
+	}
 	return l, nil
 }
 
@@ -1111,6 +1138,16 @@ func (db *DB) ListLogs(ctx context.Context, f models.Filter) ([]models.Log, int,
 				logs[i].Tags = ts
 			}
 		}
+		if db.dialect == "sqlite" {
+			attsMap, err := db.fetchAttachmentsForLogIDs(ctx, f.UserID, logIDs)
+			if err == nil {
+				for i := range logs {
+					if as, ok := attsMap[logs[i].ID]; ok {
+						logs[i].Attachments = as
+					}
+				}
+			}
+		}
 	}
 
 	return logs, total, nil
@@ -1238,6 +1275,163 @@ func (db *DB) ClearAttachment(ctx context.Context, userID, logID string) (string
 		time.Now().UTC(), logID, userID,
 	)
 	return attPath.String, err
+}
+
+func (db *DB) syncLegacyAttachmentCols(ctx context.Context, userID, logID string) {
+	if db.dialect != "sqlite" {
+		return
+	}
+	var name, path string
+	var size int64
+	err := db.queryRow(ctx,
+		`SELECT name, path, size FROM log_attachments WHERE log_id = ? AND user_id = ? ORDER BY created_at ASC LIMIT 1`,
+		logID, userID,
+	).Scan(&name, &path, &size)
+	if err != nil {
+		_, _ = db.exec(ctx,
+			`UPDATE logs SET attachment_name = NULL, attachment_path = NULL, attachment_size = NULL, updated_at = ? WHERE id = ? AND user_id = ?`,
+			time.Now().UTC(), logID, userID,
+		)
+		return
+	}
+	_, _ = db.exec(ctx,
+		`UPDATE logs SET attachment_name = ?, attachment_path = ?, attachment_size = ?, updated_at = ? WHERE id = ? AND user_id = ?`,
+		name, path, size, time.Now().UTC(), logID, userID,
+	)
+}
+
+func (db *DB) AddAttachment(ctx context.Context, userID, logID, name, path string, size int64) (models.LogAttachment, error) {
+	if db.dialect != "sqlite" {
+		return models.LogAttachment{}, errors.New("multiple attachments are only supported on local sqlite")
+	}
+	att := models.LogAttachment{
+		ID:        uuid.NewString(),
+		LogID:     logID,
+		Name:      name,
+		Path:      path,
+		Size:      size,
+		CreatedAt: time.Now().UTC(),
+	}
+	_, err := db.exec(ctx,
+		`INSERT INTO log_attachments (id, log_id, user_id, name, path, size, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+		att.ID, att.LogID, userID, att.Name, att.Path, att.Size, att.CreatedAt,
+	)
+	if err != nil {
+		return models.LogAttachment{}, err
+	}
+	db.syncLegacyAttachmentCols(ctx, userID, logID)
+	return att, nil
+}
+
+func (db *DB) ListAttachments(ctx context.Context, userID, logID string) ([]models.LogAttachment, error) {
+	if db.dialect != "sqlite" {
+		return nil, nil
+	}
+	rows, err := db.query(ctx,
+		`SELECT id, log_id, name, path, size, created_at FROM log_attachments WHERE log_id = ? AND user_id = ? ORDER BY created_at ASC`,
+		logID, userID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var list []models.LogAttachment
+	for rows.Next() {
+		var a models.LogAttachment
+		if err := rows.Scan(&a.ID, &a.LogID, &a.Name, &a.Path, &a.Size, &a.CreatedAt); err != nil {
+			return nil, err
+		}
+		list = append(list, a)
+	}
+	return list, rows.Err()
+}
+
+func (db *DB) DeleteAttachment(ctx context.Context, userID, logID, attachmentID string) (string, error) {
+	if db.dialect != "sqlite" {
+		return "", ErrNotFound
+	}
+	var path string
+	err := db.queryRow(ctx,
+		`SELECT path FROM log_attachments WHERE id = ? AND log_id = ? AND user_id = ?`,
+		attachmentID, logID, userID,
+	).Scan(&path)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", ErrNotFound
+	}
+	if err != nil {
+		return "", err
+	}
+	if _, err := db.exec(ctx,
+		`DELETE FROM log_attachments WHERE id = ? AND log_id = ? AND user_id = ?`,
+		attachmentID, logID, userID,
+	); err != nil {
+		return "", err
+	}
+	db.syncLegacyAttachmentCols(ctx, userID, logID)
+	return path, nil
+}
+
+func (db *DB) ClearAllAttachments(ctx context.Context, userID, logID string) ([]string, error) {
+	var paths []string
+	if db.dialect == "sqlite" {
+		atts, err := db.ListAttachments(ctx, userID, logID)
+		if err == nil {
+			for _, a := range atts {
+				if a.Path != "" {
+					paths = append(paths, a.Path)
+				}
+			}
+		}
+		_, _ = db.exec(ctx, `DELETE FROM log_attachments WHERE log_id = ? AND user_id = ?`, logID, userID)
+	}
+	oldPath, err := db.ClearAttachment(ctx, userID, logID)
+	if err != nil && !errors.Is(err, ErrNotFound) {
+		return paths, err
+	}
+	if oldPath != "" {
+		found := false
+		for _, p := range paths {
+			if p == oldPath {
+				found = true
+				break
+			}
+		}
+		if !found {
+			paths = append(paths, oldPath)
+		}
+	}
+	return paths, nil
+}
+
+func (db *DB) fetchAttachmentsForLogIDs(ctx context.Context, userID string, logIDs []string) (map[string][]models.LogAttachment, error) {
+	res := make(map[string][]models.LogAttachment, len(logIDs))
+	if len(logIDs) == 0 || db.dialect != "sqlite" {
+		return res, nil
+	}
+	placeholders := make([]string, len(logIDs))
+	args := make([]any, 0, len(logIDs)+1)
+	args = append(args, userID)
+	for i, id := range logIDs {
+		placeholders[i] = "?"
+		args = append(args, id)
+	}
+	q := `SELECT id, log_id, name, path, size, created_at
+		FROM log_attachments
+		WHERE user_id = ? AND log_id IN (` + strings.Join(placeholders, ",") + `)
+		ORDER BY created_at ASC`
+	rows, err := db.query(ctx, q, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var a models.LogAttachment
+		if err := rows.Scan(&a.ID, &a.LogID, &a.Name, &a.Path, &a.Size, &a.CreatedAt); err != nil {
+			return nil, err
+		}
+		res[a.LogID] = append(res[a.LogID], a)
+	}
+	return res, rows.Err()
 }
 
 // ---- Stats ----

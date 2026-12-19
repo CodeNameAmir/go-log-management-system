@@ -259,6 +259,7 @@ func (s *Server) handleDeleteLog(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	existingAtts, _ := s.dbFor(r).ListAttachments(r.Context(), userID, id)
 	attachPath, err := s.dbFor(r).DeleteLog(r.Context(), userID, id)
 	if err != nil {
 		if errors.Is(err, database.ErrNotFound) {
@@ -269,8 +270,16 @@ func (s *Server) handleDeleteLog(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "delete failed")
 		return
 	}
+	removed := map[string]bool{}
 	if attachPath != "" {
 		_ = tryRemoveFile(s.uploadDir, attachPath)
+		removed[attachPath] = true
+	}
+	for _, a := range existingAtts {
+		if a.Path != "" && !removed[a.Path] {
+			_ = tryRemoveFile(s.uploadDir, a.Path)
+			removed[a.Path] = true
+		}
 	}
 	s.broker.Publish("log.deleted", map[string]any{"id": id})
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})

@@ -1507,9 +1507,10 @@
         <div class="existing-tags-wrap" id="existingTagsWrap" style="display:none"></div>
       </div>
       <div class="field" id="attachmentField">
-        <label>Attachment (optional)</label>
-        <input type="file" id="logAttachmentFile" style="font-size:0.82rem;color:var(--text-muted)">
-        <div id="existingAttachmentWrap" style="margin-top:6px;font-size:0.8rem;display:none"></div>
+        <label>Attachments (optional, multiple allowed)</label>
+        <input type="file" id="logAttachmentFile" multiple onchange="onPendingFilesSelected(this)" style="font-size:0.82rem;color:var(--text-muted)">
+        <div id="pendingFilesWrap" style="margin-top:8px;display:none;flex-direction:column;gap:6px"></div>
+        <div id="existingAttachmentWrap" style="margin-top:8px;font-size:0.8rem;display:none;flex-direction:column;gap:6px"></div>
       </div>
       <div class="modal-foot">
         <button class="btn" onclick="closeModal('logModal')">Cancel</button>
@@ -2345,8 +2346,9 @@
         const tagsHtml = (l.tags && l.tags.length)
           ? l.tags.map(t => `<span class="tag-chip-inline" onclick="filterByTag('${t.id}')"><span style="color:${esc(t.color)}">#</span>${esc(t.name)}</span>`).join('')
           : `<span style="color:var(--text-dim)">—</span>`;
-        const attHtml = (state.dialect !== 'postgres' && l.attachment_name)
-          ? `<div class="att-badge">📎 ${esc(l.attachment_name)}</div>` : '';
+        const atts = getLogAttachments(l);
+        const attHtml = (state.dialect !== 'postgres' && atts.length > 0)
+          ? `<div class="att-badge">📎 ${esc(atts[0].name)}${atts.length > 1 ? ` <span style="opacity:.8">+${atts.length - 1}</span>` : ''}</div>` : '';
         return `
           <tr class="${l.pinned ? 'pinned-row' : ''}">
             <td><input type="checkbox" ${state.selected.has(l.id) ? 'checked' : ''} onchange="toggleSelect('${l.id}', this.checked)"></td>
@@ -2381,8 +2383,9 @@
         const tagsHtml = (l.tags || []).map(t =>
           `<span class="tag-chip-inline" onclick="filterByTag('${t.id}')"><span style="color:${esc(t.color)}">#</span>${esc(t.name)}</span>`
         ).join('');
-        const attHtml = (state.dialect !== 'postgres' && l.attachment_name)
-          ? `<span class="att-badge" style="margin-top:0">📎 ${esc(l.attachment_name)}</span>` : '<span></span>';
+        const atts = getLogAttachments(l);
+        const attHtml = (state.dialect !== 'postgres' && atts.length > 0)
+          ? `<span class="att-badge" style="margin-top:0">📎 ${esc(atts[0].name)}${atts.length > 1 ? ` +${atts.length - 1}` : ''}</span>` : '<span></span>';
         return `
           <div class="m-card ${l.pinned ? 'pinned-row' : ''}">
             <div class="m-card-head">
@@ -2646,14 +2649,9 @@
       document.getElementById('logPinned').checked = log ? !!log.pinned : false;
       document.getElementById('attachmentField').style.display = state.dialect === 'postgres' ? 'none' : 'block';
       document.getElementById('logAttachmentFile').value = '';
-
-      const attWrap = document.getElementById('existingAttachmentWrap');
-      if (state.dialect !== 'postgres' && log && log.attachment_name) {
-        attWrap.style.display = 'block';
-        attWrap.innerHTML = `Attached: <a href="/uploads/${esc(log.attachment_path)}" style="color:var(--primary)">${esc(log.attachment_name)}</a> <button class="btn btn-sm btn-danger" style="margin-inline-start:8px" onclick="removeAttachment('${log.id}')">Remove</button>`;
-      } else {
-        attWrap.style.display = 'none';
-      }
+      state.pendingFiles = [];
+      renderPendingFiles();
+      renderExistingAttachments(log);
 
       state.modalTags = log ? (log.tags || []).map(t => t.name) : [];
       renderModalTags();
@@ -2725,11 +2723,11 @@
           ? await api(`/api/logs/${state.editingLogId}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) })
           : await api('/api/logs', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
 
-        const fileInput = document.getElementById('logAttachmentFile');
-        if (state.dialect !== 'postgres' && fileInput.files.length > 0) {
+        if (state.dialect !== 'postgres' && state.pendingFiles && state.pendingFiles.length > 0) {
           const fd = new FormData();
-          fd.append('file', fileInput.files[0]);
+          state.pendingFiles.forEach(f => fd.append('files', f));
           await api(`/api/logs/${saved.id}/attachments`, { method: 'POST', body: fd });
+          state.pendingFiles = [];
         }
 
         closeModal('logModal');
@@ -2742,9 +2740,75 @@
       }
     }
 
-    async function removeAttachment(logId) {
-      await api(`/api/logs/${logId}/attachments`, { method: 'DELETE' });
-      document.getElementById('existingAttachmentWrap').style.display = 'none';
+    function getLogAttachments(l) {
+      if (!l) return [];
+      if (Array.isArray(l.attachments) && l.attachments.length > 0) return l.attachments;
+      if (l.attachment_name && l.attachment_path) {
+        return [{ id: '', name: l.attachment_name, path: l.attachment_path, size: l.attachment_size || 0 }];
+      }
+      return [];
+    }
+    function formatFileSize(bytes) {
+      if (!bytes || bytes <= 0) return '';
+      if (bytes < 1024) return bytes + ' B';
+      if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + ' KB';
+      return (bytes / (1024 * 1024)).toFixed(1) + ' MB';
+    }
+    function onPendingFilesSelected(inp) {
+      if (!state.pendingFiles) state.pendingFiles = [];
+      for (const f of inp.files) state.pendingFiles.push(f);
+      inp.value = '';
+      renderPendingFiles();
+    }
+    function removePendingFile(idx) {
+      if (!state.pendingFiles) return;
+      state.pendingFiles.splice(idx, 1);
+      renderPendingFiles();
+    }
+    function renderPendingFiles() {
+      const wrap = document.getElementById('pendingFilesWrap');
+      if (!wrap) return;
+      if (!state.pendingFiles || !state.pendingFiles.length) {
+        wrap.style.display = 'none';
+        wrap.innerHTML = '';
+        return;
+      }
+      wrap.style.display = 'flex';
+      wrap.innerHTML = state.pendingFiles.map((f, i) => `
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 10px;border:1px solid var(--border);border-radius:7px;background:var(--surface-2);font-size:0.78rem">
+          <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">📎 ${esc(f.name)} <span style="color:var(--text-dim)">(${formatFileSize(f.size)})</span></span>
+          <button type="button" class="icon-action-btn danger" onclick="removePendingFile(${i})" title="Remove">&times;</button>
+        </div>
+      `).join('');
+    }
+    function renderExistingAttachments(log) {
+      const attWrap = document.getElementById('existingAttachmentWrap');
+      if (!attWrap) return;
+      const atts = state.dialect !== 'postgres' ? getLogAttachments(log) : [];
+      if (!atts.length) {
+        attWrap.style.display = 'none';
+        attWrap.innerHTML = '';
+        return;
+      }
+      attWrap.style.display = 'flex';
+      attWrap.innerHTML = atts.map(a => `
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 10px;border:1px solid var(--border);border-radius:7px;background:var(--surface-2)">
+          <a href="/uploads/${esc(a.path)}" target="_blank" style="color:var(--primary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-decoration:none">📎 ${esc(a.name)}${a.size ? ` <span style="color:var(--text-dim)">(${formatFileSize(a.size)})</span>` : ''}</a>
+          <button type="button" class="btn btn-sm btn-danger" onclick="removeAttachment('${log.id}', '${a.id || ''}')">Remove</button>
+        </div>
+      `).join('');
+    }
+
+    async function removeAttachment(logId, attId) {
+      const url = attId ? `/api/logs/${logId}/attachments/${attId}` : `/api/logs/${logId}/attachments`;
+      const res = await api(url, { method: 'DELETE' });
+      if (res && res.log) {
+        const idx = state.logs.findIndex(x => x.id === logId);
+        if (idx >= 0) state.logs[idx] = res.log;
+        renderExistingAttachments(res.log);
+      } else {
+        document.getElementById('existingAttachmentWrap').style.display = 'none';
+      }
       toast('Attachment removed');
       refreshSidebarAndData();
     }
@@ -2785,11 +2849,17 @@
       const detailMsgEl = document.getElementById('detailMsg');
       detailMsgEl.innerHTML = linkifyText(l.message);
       const att = document.getElementById('detailAttachment');
-      if (l.attachment_name) {
-        att.style.display = 'block';
-        att.innerHTML = `<a class="btn btn-sm" href="/uploads/${esc(l.attachment_path)}" download>&#128206; Download ${esc(l.attachment_name)}</a>`;
+      const atts = getLogAttachments(l);
+      if (state.dialect !== 'postgres' && atts.length > 0) {
+        att.style.display = 'flex';
+        att.style.flexWrap = 'wrap';
+        att.style.gap = '8px';
+        att.innerHTML = atts.map(a =>
+          `<a class="btn btn-sm" href="/uploads/${esc(a.path)}" download>📎 ${esc(a.name)}${a.size ? ` (${formatFileSize(a.size)})` : ''}</a>`
+        ).join('');
       } else {
         att.style.display = 'none';
+        att.innerHTML = '';
       }
       document.getElementById('detailPinBtn').textContent = l.pinned ? t('unpin') : t('pin');
       openModal('detailModal');

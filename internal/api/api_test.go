@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -218,5 +219,103 @@ func TestConfigurePostgresValidation(t *testing.T) {
 	srv.ServeHTTP(rec2, req2)
 	if rec2.Code != http.StatusUnauthorized {
 		t.Fatalf("expected 401 when already configured, got %d: %s", rec2.Code, rec2.Body.String())
+	}
+}
+
+func TestMultipleAttachmentsLocalSQLite(t *testing.T) {
+	srv, _, _ := setupTestServer(t)
+	cookie := loginTestUser(t, srv)
+
+	// Create a category first (required for log creation).
+	catReq := httptest.NewRequest(http.MethodPost, "/api/categories", bytes.NewBufferString(`{"name":"Files","color":"#3b82f6"}`))
+	catReq.AddCookie(cookie)
+	catRec := httptest.NewRecorder()
+	srv.ServeHTTP(catRec, catReq)
+	if catRec.Code != http.StatusCreated {
+		t.Fatalf("create category: %d %s", catRec.Code, catRec.Body.String())
+	}
+	var cat models.Category
+	_ = json.Unmarshal(catRec.Body.Bytes(), &cat)
+
+	// Create a log.
+	logReq := httptest.NewRequest(http.MethodPost, "/api/logs", bytes.NewBufferString(`{"message":"multi file log","category_id":"`+cat.ID+`"}`))
+	logReq.AddCookie(cookie)
+	logRec := httptest.NewRecorder()
+	srv.ServeHTTP(logRec, logReq)
+	if logRec.Code != http.StatusCreated {
+		t.Fatalf("create log: %d %s", logRec.Code, logRec.Body.String())
+	}
+	var created models.Log
+	if err := json.Unmarshal(logRec.Body.Bytes(), &created); err != nil {
+		t.Fatalf("unmarshal log: %v", err)
+	}
+
+	// Upload two files in a single multipart request.
+	var body bytes.Buffer
+	mw := multipart.NewWriter(&body)
+	for _, f := range []struct{ name, content string }{
+		{"first.txt", "hello world"},
+		{"second.txt", "second file content"},
+	} {
+		part, err := mw.CreateFormFile("files", f.name)
+		if err != nil {
+			t.Fatalf("create form file: %v", err)
+		}
+		_, _ = part.Write([]byte(f.content))
+	}
+	_ = mw.Close()
+
+	upReq := httptest.NewRequest(http.MethodPost, "/api/logs/"+created.ID+"/attachments", &body)
+	upReq.Header.Set("Content-Type", mw.FormDataContentType())
+	upReq.AddCookie(cookie)
+	upRec := httptest.NewRecorder()
+	srv.ServeHTTP(upRec, upReq)
+	if upRec.Code != http.StatusOK {
+		t.Fatalf("upload attachments: %d %s", upRec.Code, upRec.Body.String())
+	}
+
+	var upResp struct {
+		OK          bool                   `json:"ok"`
+		Attachments []models.LogAttachment `json:"attachments"`
+		Log         models.Log             `json:"log"`
+	}
+	if err := json.Unmarshal(upRec.Body.Bytes(), &upResp); err != nil {
+		t.Fatalf("unmarshal upload response: %v", err)
+	}
+	if len(upResp.Attachments) != 2 || len(upResp.Log.Attachments) != 2 {
+		t.Fatalf("expected 2 attachments, got resp=%d log=%d", len(upResp.Attachments), len(upResp.Log.Attachments))
+	}
+
+	// Delete only the first attachment.
+	firstID := upResp.Log.Attachments[0].ID
+	delReq := httptest.NewRequest(http.MethodDelete, "/api/logs/"+created.ID+"/attachments/"+firstID, nil)
+	delReq.AddCookie(cookie)
+	delRec := httptest.NewRecorder()
+	srv.ServeHTTP(delRec, delReq)
+	if delRec.Code != http.StatusOK {
+		t.Fatalf("delete single attachment: %d %s", delRec.Code, delRec.Body.String())
+	}
+	var delResp struct {
+		Log models.Log `json:"log"`
+	}
+	_ = json.Unmarshal(delRec.Body.Bytes(), &delResp)
+	if len(delResp.Log.Attachments) != 1 {
+		t.Fatalf("expected 1 attachment remaining, got %d", len(delResp.Log.Attachments))
+	}
+
+	// Clear all remaining attachments.
+	clrReq := httptest.NewRequest(http.MethodDelete, "/api/logs/"+created.ID+"/attachments", nil)
+	clrReq.AddCookie(cookie)
+	clrRec := httptest.NewRecorder()
+	srv.ServeHTTP(clrRec, clrReq)
+	if clrRec.Code != http.StatusOK {
+		t.Fatalf("clear attachments: %d %s", clrRec.Code, clrRec.Body.String())
+	}
+	var clrResp struct {
+		Log models.Log `json:"log"`
+	}
+	_ = json.Unmarshal(clrRec.Body.Bytes(), &clrResp)
+	if len(clrResp.Log.Attachments) != 0 {
+		t.Fatalf("expected 0 attachments remaining, got %d", len(clrResp.Log.Attachments))
 	}
 }

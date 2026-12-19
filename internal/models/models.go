@@ -31,21 +31,32 @@ type Tag struct {
 	CreatedAt time.Time `json:"created_at"`
 }
 
+// LogAttachment represents a file attached to a log entry (local SQLite).
+type LogAttachment struct {
+	ID        string    `json:"id"`
+	LogID     string    `json:"log_id,omitempty"`
+	Name      string    `json:"name"`
+	Path      string    `json:"path"`
+	Size      int64     `json:"size"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
 // Log represents a single log entry.
 type Log struct {
-	ID             string    `json:"id"`
-	UserID         string    `json:"user_id,omitempty"`
-	Message        string    `json:"message"`
-	CategoryID     *string   `json:"category_id"`
-	CategoryName   string    `json:"category_name,omitempty"`
-	CategoryColor  string    `json:"category_color,omitempty"`
-	Tags           []Tag     `json:"tags"`
-	Pinned         bool      `json:"pinned"`
-	AttachmentName *string   `json:"attachment_name,omitempty"`
-	AttachmentPath *string   `json:"attachment_path,omitempty"`
-	AttachmentSize *int64    `json:"attachment_size,omitempty"`
-	CreatedAt      time.Time `json:"created_at"`
-	UpdatedAt      time.Time `json:"updated_at"`
+	ID             string          `json:"id"`
+	UserID         string          `json:"user_id,omitempty"`
+	Message        string          `json:"message"`
+	CategoryID     *string         `json:"category_id"`
+	CategoryName   string          `json:"category_name,omitempty"`
+	CategoryColor  string          `json:"category_color,omitempty"`
+	Tags           []Tag           `json:"tags"`
+	Pinned         bool            `json:"pinned"`
+	AttachmentName *string         `json:"attachment_name,omitempty"`
+	AttachmentPath *string         `json:"attachment_path,omitempty"`
+	AttachmentSize *int64          `json:"attachment_size,omitempty"`
+	Attachments    []LogAttachment `json:"attachments,omitempty"`
+	CreatedAt      time.Time       `json:"created_at"`
+	UpdatedAt      time.Time       `json:"updated_at"`
 }
 
 // APIToken represents an API/webhook token for programmatic log ingestion.

@@ -157,6 +157,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("POST /api/logs/{id}/pin", s.RequireAuth(s.handleTogglePin))
 	s.mux.HandleFunc("POST /api/logs/{id}/attachments", s.RequireAuth(s.handleUploadAttachment))
 	s.mux.HandleFunc("DELETE /api/logs/{id}/attachments", s.RequireAuth(s.handleDeleteAttachment))
+	s.mux.HandleFunc("DELETE /api/logs/{id}/attachments/{attId}", s.RequireAuth(s.handleDeleteAttachment))
 
 	s.mux.HandleFunc("GET /api/categories", s.RequireAuth(s.handleListCategories))
 	s.mux.HandleFunc("POST /api/categories", s.RequireAuth(s.handleCreateCategory))
