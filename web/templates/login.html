@@ -249,7 +249,8 @@
 
     .db-tabs {
       display: grid;
-      grid-template-columns: 1fr 1fr;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 3px;
       background: var(--surface-2);
       border: 1px solid var(--border);
       border-radius: 9px;
@@ -336,9 +337,10 @@
       <h1 data-i18n="title">Sign in to Logbook</h1>
       <p class="subtitle" data-i18n="subtitle">Access your private Supabase-backed log workspace.</p>
 
-      <div class="db-tabs">
-        <button type="button" class="db-tab active" id="tabPg" onclick="setDbType('postgres')" data-i18n="dbPostgres">Supabase Postgres</button>
-        <button type="button" class="db-tab" id="tabLocal" onclick="setDbType('local')" data-i18n="dbLocal">Local SQLite</button>
+      <div class="db-tabs" role="tablist" aria-label="Storage backend">
+        <button type="button" class="db-tab" id="tabLocal" role="tab" onclick="setMode('local')" data-i18n="dbLocal">Local</button>
+        <button type="button" class="db-tab active" id="tabSupabase" role="tab" onclick="setMode('supabase')" data-i18n="dbSupabase">Supabase</button>
+        <button type="button" class="db-tab" id="tabArianet" role="tab" onclick="setMode('arianet')" data-i18n="dbArianet">Arianet</button>
       </div>
 
       <div id="pgStatusBanner" style="display:none;margin-bottom:14px;padding:9px 12px;border-radius:8px;font-size:0.8rem;border:1px solid var(--border);background:var(--surface-2);align-items:center;justify-content:space-between;gap:8px">
@@ -455,7 +457,8 @@
       en: {
         brand: 'Logbook',
         title: 'Sign in to Logbook',
-        subtitle: 'Access your private Supabase-backed log workspace.',
+        subtitle: 'Access your private {provider}-backed log workspace.',
+        subtitleLocal: 'Access your private local SQLite log workspace.',
         username: 'Username',
         usernameOrEmail: 'Username or Email',
         email: 'Email',
@@ -472,12 +475,12 @@
         backToSignin: 'Back to Sign In',
         haveCodeLink: 'Have a verification code?',
         note: 'Public registration is disabled for cloud database.',
-        pgNotConfigured: 'Supabase Postgres is not configured in .env on the server.',
+        pgNotConfigured: '{provider} Postgres is not configured in .env on the server.',
         pgDropdownTitle: 'Database connection settings',
-        pgSetupLabel: 'Supabase Postgres URL',
+        pgSetupLabel: '{provider} Postgres URL',
         pgSaveBtn: 'Connect & Save',
         pgSaving: 'Connecting…',
-        pgSaved: 'Connected to Supabase Postgres and saved to config.json.',
+        pgSaved: 'Connected to {provider} Postgres and saved to config.json.',
         needAccount: 'Need a local account?',
         needCloudAccount: 'Need an account?',
         haveAccount: 'Already have an account?',
@@ -487,13 +490,15 @@
         langToggle: 'فارسی',
         light: 'Light',
         dark: 'Dark',
-        dbPostgres: 'Supabase Postgres',
-        dbLocal: 'Local SQLite'
+        dbLocal: 'Local',
+        dbSupabase: 'Supabase',
+        dbArianet: 'Arianet'
       },
       fa: {
         brand: 'دفترچه لاگ',
         title: 'ورود به دفترچه لاگ',
         subtitle: 'به فضای کاری خصوصی خود با ذخیره‌سازی اشتراکی وارد شوید.',
+        subtitleLocal: 'به فضای کاری خصوصی خود روی دیتابیس لوکال (SQLite) وارد شوید.',
         username: 'نام کاربری',
         usernameOrEmail: 'نام کاربری یا ایمیل',
         email: 'ایمیل',
@@ -510,12 +515,12 @@
         backToSignin: 'بازگشت به ورود',
         haveCodeLink: 'کد تایید دارید؟',
         note: 'ثبت‌نام عمومی برای دیتابیس ابری غیرفعال است.',
-        pgNotConfigured: 'آدرس دیتابیس Supabase در فایل .env سرور تنظیم نشده است.',
+        pgNotConfigured: 'آدرس دیتابیس {provider} در فایل .env سرور تنظیم نشده است.',
         pgDropdownTitle: 'تنظیمات اتصال دیتابیس',
-        pgSetupLabel: 'آدرس اتصال Supabase Postgres',
+        pgSetupLabel: 'آدرس اتصال {provider} Postgres',
         pgSaveBtn: 'اتصال و ذخیره',
         pgSaving: 'در حال اتصال…',
-        pgSaved: 'اتصال به Supabase برقرار شد و در config.json ذخیره شد.',
+        pgSaved: 'اتصال به {provider} برقرار شد و در config.json ذخیره شد.',
         needAccount: 'حساب لوکال ندارید؟',
         needCloudAccount: 'حساب کاربری ندارید؟',
         haveAccount: 'قبلاً حساب ساخته‌اید؟',
@@ -525,24 +530,61 @@
         langToggle: 'English',
         light: 'روشن',
         dark: 'تیره',
-        dbPostgres: 'دیتابیس Supabase',
-        dbLocal: 'دیتابیس لوکال (SQLite)'
+        dbLocal: 'لوکال',
+        dbSupabase: 'Supabase',
+        dbArianet: 'Arianet'
       }
     };
 
     let lang = localStorage.getItem('lb_lang') || 'en';
     let theme = localStorage.getItem('lb_theme') || 'dark';
-    let dbType = localStorage.getItem('lb_db_type') || 'postgres';
+    const storedDbType = localStorage.getItem('lb_db_type');
+    let selectedMode = localStorage.getItem('lb_auth_mode')
+      || (storedDbType === 'local' ? 'local' : 'supabase');
+    if (!['local', 'supabase', 'arianet'].includes(selectedMode)) selectedMode = 'supabase';
+    let dbType = selectedMode === 'local' ? 'local' : 'postgres';
     let authMode = 'signin'; // signin | signup | verify
     let pgConnected = false;
     let pgStatus = 'unconfigured';
     let pgError = '';
     let pgPollTimer = null;
+    let cloudProvider = 'supabase'; // server default: "local" | "supabase" | "arianet"
+    let supabaseConfigured = false;
+    let arianetConfigured = false;
+    let supabaseSignupEnabled = false;
+    let arianetSignupEnabled = false;
     let cloudSignupEnabled = false;
+    let publicSignupEnabled = false;
     let supabaseAuthEnabled = false;
+    let turnstileEnabled = false;
     let turnstileSiteKey = '';
     let signupTurnstileId = null;
     let resendTurnstileId = null;
+    // Held strictly in JS memory for auto-login right after email verification; never persisted.
+    let pendingAutoLogin = null;
+
+    function providerDisplayName(mode) {
+      const m = mode || selectedMode;
+      if (m === 'arianet') return 'Arianet';
+      return 'Supabase';
+    }
+
+    function isSelectedProviderConfigured() {
+      if (selectedMode === 'arianet') return arianetConfigured;
+      if (selectedMode === 'supabase') return supabaseConfigured || pgConnected || pgStatus === 'connecting';
+      return true;
+    }
+
+    function isSelectedProviderSignupEnabled() {
+      if (selectedMode === 'local') return true;
+      if (selectedMode === 'arianet') return arianetSignupEnabled;
+      return supabaseSignupEnabled;
+    }
+
+    function formatProviderText(template) {
+      if (!template) return '';
+      return template.replace(/\{provider\}/g, providerDisplayName(selectedMode));
+    }
 
     function ensureTurnstileWidget(containerId, existingId, onSetId) {
       if (!turnstileSiteKey || typeof window.turnstile === 'undefined') return;
@@ -581,6 +623,7 @@
     }
 
     function exitVerifyMode() {
+      pendingAutoLogin = null;
       authMode = 'signin';
       document.getElementById('errBox').classList.remove('show');
       document.getElementById('okBox').classList.remove('show');
@@ -589,13 +632,40 @@
 
     function updateAuthUI() {
       const t = i18n[lang] || i18n.en;
-      const isLocal = dbType === 'local';
-      const canSignup = isLocal || cloudSignupEnabled;
+      const isLocal = selectedMode === 'local';
+      dbType = isLocal ? 'local' : 'postgres';
+      const selectedSignupEnabled = isSelectedProviderSignupEnabled();
+      const selectedConfigured = isSelectedProviderConfigured();
+      const canSignup = isLocal || selectedSignupEnabled;
       if (!canSignup && authMode === 'signup') authMode = 'signin';
       if (isLocal && authMode === 'verify') authMode = 'signin';
 
       const isVerify = authMode === 'verify';
       const isCloudSignup = !isLocal && authMode === 'signup';
+      const showTurnstile = turnstileEnabled && !!turnstileSiteKey;
+
+      const tabLocal = document.getElementById('tabLocal');
+      const tabSupabase = document.getElementById('tabSupabase');
+      const tabArianet = document.getElementById('tabArianet');
+      if (tabLocal) {
+        tabLocal.classList.toggle('active', selectedMode === 'local');
+        tabLocal.setAttribute('aria-selected', selectedMode === 'local' ? 'true' : 'false');
+      }
+      if (tabSupabase) {
+        tabSupabase.classList.toggle('active', selectedMode === 'supabase');
+        tabSupabase.setAttribute('aria-selected', selectedMode === 'supabase' ? 'true' : 'false');
+      }
+      if (tabArianet) {
+        tabArianet.classList.toggle('active', selectedMode === 'arianet');
+        tabArianet.setAttribute('aria-selected', selectedMode === 'arianet' ? 'true' : 'false');
+      }
+
+      const subtitleEl = document.querySelector('[data-i18n="subtitle"]');
+      if (subtitleEl) {
+        subtitleEl.textContent = isLocal ? t.subtitleLocal : formatProviderText(t.subtitle);
+      }
+      const pgSetupLabelEl = document.querySelector('[data-i18n="pgSetupLabel"]');
+      if (pgSetupLabelEl) pgSetupLabelEl.textContent = formatProviderText(t.pgSetupLabel);
 
       document.getElementById('loginForm').style.display = isVerify ? 'none' : 'block';
       document.getElementById('verifyForm').style.display = isVerify ? 'block' : 'none';
@@ -605,48 +675,49 @@
       document.getElementById('usernameLabel').textContent = (authMode === 'signin' && !isLocal) ? t.usernameOrEmail : t.username;
 
       const signupTurnstileWrap = document.getElementById('signupTurnstileWrap');
-      signupTurnstileWrap.style.display = (isCloudSignup && turnstileSiteKey) ? 'block' : 'none';
-      if (isCloudSignup && turnstileSiteKey) {
+      signupTurnstileWrap.style.display = (isCloudSignup && showTurnstile) ? 'block' : 'none';
+      if (isCloudSignup && showTurnstile) {
         ensureTurnstileWidget('signupTurnstile', signupTurnstileId, id => { signupTurnstileId = id; });
       }
 
       const resendTurnstileWrap = document.getElementById('resendTurnstileWrap');
-      resendTurnstileWrap.style.display = (isVerify && cloudSignupEnabled && turnstileSiteKey) ? 'block' : 'none';
-      if (isVerify && cloudSignupEnabled && turnstileSiteKey) {
+      resendTurnstileWrap.style.display = (isVerify && selectedSignupEnabled && showTurnstile) ? 'block' : 'none';
+      if (isVerify && selectedSignupEnabled && showTurnstile) {
         ensureTurnstileWidget('resendTurnstile', resendTurnstileId, id => { resendTurnstileId = id; });
       }
 
       document.getElementById('localAuthSwitch').style.display = (!isVerify && canSignup) ? 'block' : 'none';
-      document.getElementById('verifyShortcut').style.display = (!isVerify && !isLocal && supabaseAuthEnabled) ? 'block' : 'none';
+      document.getElementById('verifyShortcut').style.display = (!isVerify && !isLocal && selectedConfigured) ? 'block' : 'none';
 
       const noteEl = document.getElementById('cloudNote');
-      if (isLocal || cloudSignupEnabled || isVerify) {
+      if (isLocal || selectedSignupEnabled || isVerify) {
         noteEl.style.display = 'none';
       } else {
         noteEl.style.display = 'block';
-        noteEl.textContent = (pgConnected || pgStatus === 'connecting' || supabaseAuthEnabled) ? t.note : t.pgNotConfigured;
+        noteEl.textContent = selectedConfigured ? t.note : formatProviderText(t.pgNotConfigured);
       }
 
       const banner = document.getElementById('pgStatusBanner');
       const statusTxt = document.getElementById('pgStatusText');
       const retryBtn = document.getElementById('pgRetryBtn');
+      const provName = providerDisplayName(selectedMode);
       if (isLocal || pgStatus === 'connected' || pgStatus === 'unconfigured') {
         banner.style.display = 'none';
       } else if (pgStatus === 'connecting') {
         banner.style.display = 'flex';
         banner.style.borderColor = 'rgba(59,130,246,0.35)';
-        statusTxt.innerHTML = `<span style="width:12px;height:12px;border:2px solid rgba(59,130,246,0.3);border-top-color:#3b82f6;border-radius:50%;display:inline-block;animation:spin 0.7s linear infinite"></span><span>${lang === 'fa' ? 'در حال اتصال به Supabase Postgres…' : 'Connecting to Supabase Postgres…'}</span>`;
+        statusTxt.innerHTML = `<span style="width:12px;height:12px;border:2px solid rgba(59,130,246,0.3);border-top-color:#3b82f6;border-radius:50%;display:inline-block;animation:spin 0.7s linear infinite"></span><span>${lang === 'fa' ? `در حال اتصال به ${provName} Postgres…` : `Connecting to ${provName} Postgres…`}</span>`;
         retryBtn.style.display = 'none';
       } else if (pgStatus === 'error') {
         banner.style.display = 'flex';
         banner.style.borderColor = 'rgba(239,68,68,0.35)';
-        statusTxt.innerHTML = `<span style="color:var(--danger)">${lang === 'fa' ? 'اتصال به Supabase برقرار نشد' : 'Supabase connection failed'}</span>`;
+        statusTxt.innerHTML = `<span style="color:var(--danger)">${lang === 'fa' ? `اتصال به ${provName} برقرار نشد` : `${provName} connection failed`}</span>`;
         retryBtn.textContent = lang === 'fa' ? 'تلاش مجدد' : 'Retry';
         retryBtn.style.display = 'inline-block';
       }
 
       const pgDetails = document.getElementById('pgSetupDetails');
-      if (isLocal || supabaseAuthEnabled) {
+      if (isLocal || selectedConfigured || selectedMode === 'arianet') {
         pgDetails.style.display = 'none';
       } else {
         pgDetails.style.display = 'block';
@@ -659,35 +730,50 @@
     }
 
     function toggleAuthMode() {
-      if (dbType !== 'local' && !cloudSignupEnabled) return;
+      if (selectedMode !== 'local' && !isSelectedProviderSignupEnabled()) return;
       authMode = authMode === 'signup' ? 'signin' : 'signup';
       document.getElementById('errBox').classList.remove('show');
       document.getElementById('okBox').classList.remove('show');
       updateAuthUI();
     }
 
-    function setDbType(type) {
-      dbType = type;
-      localStorage.setItem('lb_db_type', type);
-      document.getElementById('tabPg').classList.toggle('active', type === 'postgres');
-      document.getElementById('tabLocal').classList.toggle('active', type === 'local');
+    function setMode(mode) {
+      selectedMode = ['local', 'supabase', 'arianet'].includes(mode) ? mode : 'supabase';
+      pendingAutoLogin = null;
+      dbType = selectedMode === 'local' ? 'local' : 'postgres';
+      localStorage.setItem('lb_auth_mode', selectedMode);
+      localStorage.setItem('lb_db_type', dbType);
       document.getElementById('errBox').classList.remove('show');
       document.getElementById('okBox').classList.remove('show');
       updateAuthUI();
+    }
+
+    function setDbType(type) {
+      setMode(type === 'local' ? 'local' : (selectedMode === 'arianet' ? 'arianet' : 'supabase'));
     }
 
     async function loadConfig() {
       try {
         const res = await fetch('/api/config');
         const cfg = await res.json();
+        cloudProvider = (cfg.cloud_provider || 'supabase').toLowerCase();
         pgConnected = !!cfg.postgres_connected;
         pgStatus = cfg.postgres_status || (pgConnected ? 'connected' : 'unconfigured');
         pgError = cfg.postgres_error || '';
         cloudSignupEnabled = !!cfg.cloud_signup_enabled;
+        publicSignupEnabled = (typeof cfg.public_signup_enabled === 'boolean') ? cfg.public_signup_enabled : cloudSignupEnabled;
+        supabaseConfigured = (typeof cfg.supabase_configured === 'boolean') ? cfg.supabase_configured : (!!cfg.supabase_auth_enabled && cloudProvider !== 'arianet');
+        arianetConfigured = (typeof cfg.arianet_configured === 'boolean') ? cfg.arianet_configured : (!!cfg.supabase_auth_enabled && cloudProvider === 'arianet');
+        supabaseSignupEnabled = (typeof cfg.supabase_signup_enabled === 'boolean') ? cfg.supabase_signup_enabled : (publicSignupEnabled && cloudProvider !== 'arianet');
+        arianetSignupEnabled = (typeof cfg.arianet_signup_enabled === 'boolean') ? cfg.arianet_signup_enabled : (publicSignupEnabled && cloudProvider === 'arianet');
         supabaseAuthEnabled = !!cfg.supabase_auth_enabled;
         turnstileSiteKey = cfg.turnstile_site_key || '';
+        turnstileEnabled = (typeof cfg.turnstile_enabled === 'boolean') ? cfg.turnstile_enabled : !!turnstileSiteKey;
+        if (!localStorage.getItem('lb_auth_mode') && !localStorage.getItem('lb_db_type')) {
+          if (cloudProvider === 'arianet') selectedMode = 'arianet';
+        }
       } catch {}
-      setDbType(dbType);
+      setMode(selectedMode);
       clearTimeout(pgPollTimer);
       if (pgStatus === 'connecting') {
         pgPollTimer = setTimeout(loadConfig, 1500);
@@ -716,10 +802,11 @@
       const t = i18n[lang] || i18n.en;
       document.querySelectorAll('[data-i18n]').forEach(el => {
         const k = el.getAttribute('data-i18n');
-        if (t[k]) el.textContent = t[k];
+        if (t[k]) el.textContent = formatProviderText(t[k]);
       });
       document.getElementById('langLabel').textContent = t.langToggle;
       document.getElementById('themeLabel').textContent = theme === 'dark' ? t.light : t.dark;
+      updateAuthUI();
     }
 
     function toggleLang() {
@@ -770,7 +857,7 @@
         }
         pgConnected = true;
         updateAuthUI();
-        okBox.textContent = t.pgSaved;
+        okBox.textContent = formatProviderText(t.pgSaved);
         okBox.classList.add('show');
       } catch (err) {
         errBox.textContent = err.message;
@@ -800,9 +887,12 @@
         const payload = {
           username: document.getElementById('username').value.trim(),
           password: document.getElementById('password').value,
-          db_type: dbType
+          db_type: selectedMode === 'local' ? 'local' : 'postgres'
         };
-        if (authMode === 'signup' && dbType !== 'local') {
+        if (selectedMode !== 'local') {
+          payload.cloud_provider = selectedMode;
+        }
+        if (authMode === 'signup' && selectedMode !== 'local') {
           payload.email = document.getElementById('email').value.trim();
           payload.turnstile_token = getTurnstileResponse(signupTurnstileId);
         }
@@ -822,6 +912,12 @@
             return;
           }
           if (authMode === 'signup' && (data.code === 'EMAIL_PENDING_VERIFICATION' || data.code === 'EMAIL_DELIVERY_FAILED')) {
+            pendingAutoLogin = {
+              email: (data.email || payload.email || '').trim().toLowerCase(),
+              username: payload.username,
+              password: payload.password,
+              provider: selectedMode === 'arianet' ? 'arianet' : 'supabase'
+            };
             enterVerifyMode(data.email || payload.email || '');
             errBox.textContent = data.error || 'Please verify your email address.';
             errBox.classList.add('show');
@@ -832,6 +928,12 @@
         }
         if (authMode === 'signup') {
           if (data.verification_required) {
+            pendingAutoLogin = {
+              email: (data.email || payload.email || '').trim().toLowerCase(),
+              username: payload.username,
+              password: payload.password,
+              provider: selectedMode === 'arianet' ? 'arianet' : 'supabase'
+            };
             enterVerifyMode(data.email || payload.email || '');
             okBox.textContent = data.message || 'Account created! Enter the 6-digit verification code sent to your email.';
             okBox.classList.add('show');
@@ -870,18 +972,45 @@
       span.textContent = t.verifyingEmail;
 
       try {
+        const verifiedEmail = document.getElementById('verifyEmail').value.trim().toLowerCase();
+        const verifyProvider = selectedMode === 'arianet' ? 'arianet' : 'supabase';
         const res = await fetch('/api/verify-email', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
-            email: document.getElementById('verifyEmail').value.trim(),
-            code: document.getElementById('otpCode').value.trim()
+            email: verifiedEmail,
+            code: document.getElementById('otpCode').value.trim(),
+            cloud_provider: verifyProvider
           })
         });
         const data = await res.json().catch(() => ({}));
         if (!res.ok) {
           throw new Error(data.error || 'Verification failed');
         }
+        if (pendingAutoLogin && pendingAutoLogin.password && pendingAutoLogin.email === verifiedEmail) {
+          const creds = pendingAutoLogin;
+          pendingAutoLogin = null;
+          span.textContent = t.signingIn;
+          try {
+            const loginRes = await fetch('/api/login', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                username: creds.email || creds.username,
+                password: creds.password,
+                db_type: 'postgres',
+                cloud_provider: creds.provider || verifyProvider
+              })
+            });
+            const loginData = await loginRes.json().catch(() => ({}));
+            if (loginRes.ok) {
+              localStorage.setItem('lb_login_scope', (loginData.username || creds.username) + ':postgres');
+              window.location.href = '/';
+              return;
+            }
+          } catch {}
+        }
+        pendingAutoLogin = null;
         authMode = 'signin';
         updateAuthUI();
         okBox.textContent = data.message || 'Email verified! You can now sign in.';
@@ -916,6 +1045,7 @@
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             email: email,
+            cloud_provider: selectedMode === 'arianet' ? 'arianet' : 'supabase',
             turnstile_token: getTurnstileResponse(resendTurnstileId)
           })
         });

@@ -37,7 +37,27 @@ var knownRPCCodes = []string{
 	"INVALID_CREDENTIALS",
 }
 
-// RPCError represents a structured error returned by a Supabase PostgREST RPC call.
+const (
+	CloudProviderLocal    = "local"
+	CloudProviderSupabase = "supabase"
+	CloudProviderArianet  = "arianet"
+)
+
+// NormalizeCloudProvider normalizes a configured cloud provider name.
+func NormalizeCloudProvider(raw string) string {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case CloudProviderArianet:
+		return CloudProviderArianet
+	case CloudProviderLocal:
+		return CloudProviderLocal
+	case "", CloudProviderSupabase:
+		return CloudProviderSupabase
+	default:
+		return CloudProviderSupabase
+	}
+}
+
+// RPCError represents a structured error returned by a PostgREST RPC call (Supabase or Arianet).
 type RPCError struct {
 	StatusCode int
 	Code       string
@@ -53,7 +73,7 @@ func (e *RPCError) Error() string {
 	if e.Message != "" {
 		return e.Message
 	}
-	return fmt.Sprintf("supabase rpc failed with status %d", e.StatusCode)
+	return fmt.Sprintf("cloud rpc failed with status %d", e.StatusCode)
 }
 
 func extractRPCCode(msg string) string {
@@ -93,8 +113,10 @@ type VerifyEmailResult struct {
 	Message  string `json:"message"`
 }
 
-// SupabaseClient calls locked-down Supabase SECURITY DEFINER RPCs over HTTP.
+// SupabaseClient calls locked-down PostgREST SECURITY DEFINER RPCs over HTTP
+// for either Supabase or Arianet cloud backends.
 type SupabaseClient struct {
+	provider       string
 	baseURL        string
 	anonKey        string
 	serviceRoleKey string
@@ -103,7 +125,14 @@ type SupabaseClient struct {
 
 // NewSupabaseClient constructs a SupabaseClient from environment configuration.
 func NewSupabaseClient(baseURL, anonKey, serviceRoleKey string) *SupabaseClient {
+	return NewCloudAuthClient(CloudProviderSupabase, baseURL, anonKey, serviceRoleKey)
+}
+
+// NewCloudAuthClient constructs a PostgREST RPC client for the given provider ("supabase" or "arianet").
+func NewCloudAuthClient(provider, baseURL, anonKey, serviceRoleKey string) *SupabaseClient {
+	p := NormalizeCloudProvider(provider)
 	return &SupabaseClient{
+		provider:       p,
 		baseURL:        strings.TrimRight(strings.TrimSpace(baseURL), "/"),
 		anonKey:        strings.TrimSpace(anonKey),
 		serviceRoleKey: strings.TrimSpace(serviceRoleKey),
@@ -111,14 +140,70 @@ func NewSupabaseClient(baseURL, anonKey, serviceRoleKey string) *SupabaseClient 
 	}
 }
 
+func (c *SupabaseClient) providerName() string {
+	if c == nil || c.provider == "" {
+		return CloudProviderSupabase
+	}
+	return c.provider
+}
+
 // Enabled reports whether public Supabase RPC calls can be made.
 func (c *SupabaseClient) Enabled() bool {
 	return c != nil && c.baseURL != "" && (c.anonKey != "" || c.serviceRoleKey != "")
 }
 
+// CanPublicAuth reports whether the public-auth Edge Function can be called with the anon key.
+func (c *SupabaseClient) CanPublicAuth() bool {
+	return c != nil && c.baseURL != "" && c.anonKey != ""
+}
+
 // CanSignup reports whether privileged service_role RPC calls can be made.
 func (c *SupabaseClient) CanSignup() bool {
 	return c != nil && c.baseURL != "" && c.serviceRoleKey != ""
+}
+
+// CallPublicAuth proxies a signup or resend_otp request to POST {URL}/functions/v1/public-auth
+// using only the public anon key. It guards against oversized or non-JSON responses.
+func (c *SupabaseClient) CallPublicAuth(ctx context.Context, payload map[string]any) (int, []byte, error) {
+	if !c.CanPublicAuth() {
+		return 0, nil, fmt.Errorf("%s public-auth client is not configured", c.providerName())
+	}
+
+	bodyBytes, err := json.Marshal(payload)
+	if err != nil {
+		return 0, nil, fmt.Errorf("marshal public-auth payload: %w", err)
+	}
+
+	endpoint := fmt.Sprintf("%s/functions/v1/public-auth", c.baseURL)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(bodyBytes))
+	if err != nil {
+		return 0, nil, fmt.Errorf("create public-auth request: %w", err)
+	}
+	req.Header.Set("apikey", c.anonKey)
+	req.Header.Set("Authorization", "Bearer "+c.anonKey)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json")
+
+	resp, err := c.httpClient.Do(req)
+	if err != nil {
+		return 0, nil, fmt.Errorf("%s public-auth request: %w", c.providerName(), err)
+	}
+	defer resp.Body.Close()
+
+	const maxPublicAuthResp = 1 << 20 // 1 MiB
+	respBody, err := io.ReadAll(io.LimitReader(resp.Body, maxPublicAuthResp+1))
+	if err != nil {
+		return 0, nil, fmt.Errorf("read %s public-auth response: %w", c.providerName(), err)
+	}
+	if len(respBody) > maxPublicAuthResp {
+		return 0, nil, fmt.Errorf("%s public-auth response exceeded maximum allowed size", c.providerName())
+	}
+
+	trimmed := bytes.TrimSpace(respBody)
+	if len(trimmed) == 0 || !json.Valid(trimmed) {
+		return 0, nil, fmt.Errorf("%s public-auth returned invalid non-JSON response (status %d)", c.providerName(), resp.StatusCode)
+	}
+	return resp.StatusCode, trimmed, nil
 }
 
 func (c *SupabaseClient) publicKey() string {
@@ -130,7 +215,7 @@ func (c *SupabaseClient) publicKey() string {
 
 func (c *SupabaseClient) callRPC(ctx context.Context, fn, apiKey string, payload any, out any) error {
 	if c == nil || c.baseURL == "" || apiKey == "" {
-		return errors.New("supabase client is not configured")
+		return fmt.Errorf("%s client is not configured", c.providerName())
 	}
 
 	bodyBytes, err := json.Marshal(payload)
@@ -150,13 +235,13 @@ func (c *SupabaseClient) callRPC(ctx context.Context, fn, apiKey string, payload
 
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
-		return fmt.Errorf("supabase rpc %s: %w", fn, err)
+		return fmt.Errorf("%s rpc %s: %w", c.providerName(), fn, err)
 	}
 	defer resp.Body.Close()
 
 	respBody, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if err != nil {
-		return fmt.Errorf("read supabase rpc %s response: %w", fn, err)
+		return fmt.Errorf("read %s rpc %s response: %w", c.providerName(), fn, err)
 	}
 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
@@ -197,7 +282,7 @@ func (c *SupabaseClient) callRPC(ctx context.Context, fn, apiKey string, payload
 
 	if out != nil && len(bytes.TrimSpace(respBody)) > 0 {
 		if err := json.Unmarshal(respBody, out); err != nil {
-			return fmt.Errorf("decode supabase rpc %s response: %w", fn, err)
+			return fmt.Errorf("decode %s rpc %s response: %w", c.providerName(), fn, err)
 		}
 	}
 	return nil
@@ -239,6 +324,13 @@ func (c *SupabaseClient) IssueEmailOTP(ctx context.Context, email, codeHash stri
 		"p_ttl_minutes": ttlMinutes,
 	}, &res)
 	return res, err
+}
+
+// ClearOTPCooldown clears any active OTP resend cooldown via lb_service_clear_otp_cooldown.
+func (c *SupabaseClient) ClearOTPCooldown(ctx context.Context, email string) error {
+	return c.callRPC(ctx, "lb_service_clear_otp_cooldown", c.serviceRoleKey, map[string]any{
+		"p_email": strings.ToLower(strings.TrimSpace(email)),
+	}, nil)
 }
 
 // VerifyEmail verifies a 6-digit OTP code via lb_verify_email.

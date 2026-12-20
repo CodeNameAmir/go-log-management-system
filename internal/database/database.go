@@ -85,8 +85,35 @@ var _ Storer = (*DB)(nil)
 
 // DB wraps a *sql.DB supporting PostgreSQL (pgx) and SQLite/libSQL.
 type DB struct {
-	conn    *sql.DB
-	dialect string // "postgres" or "sqlite"
+	conn              *sql.DB
+	dialect           string // "postgres" or "sqlite"
+	hasAttachmentCols bool
+	sessionsTable     string // "sessions" or "lb_sessions"
+	apiTokensTable    string // "api_tokens" or "lb_api_tokens"
+}
+
+func (db *DB) sessionTable() string {
+	if db.sessionsTable == "lb_sessions" {
+		return "lb_sessions"
+	}
+	return "sessions"
+}
+
+func (db *DB) apiTokenTable() string {
+	if db.apiTokensTable == "lb_api_tokens" {
+		return "lb_api_tokens"
+	}
+	return "api_tokens"
+}
+
+func (db *DB) attachmentSelectSQL() string {
+	if db.hasAttachmentCols {
+		return "l.attachment_name, l.attachment_path, l.attachment_size"
+	}
+	if db.dialect == "postgres" {
+		return "NULL::text, NULL::text, NULL::bigint"
+	}
+	return "NULL, NULL, NULL"
 }
 
 // Open opens a PostgreSQL (postgres:// or postgresql://), Turso (libsql://), or local SQLite database.
@@ -137,7 +164,13 @@ func Open(dsnOrPath string) (*DB, error) {
 		return nil, fmt.Errorf("ping database: %w", err)
 	}
 
-	db := &DB{conn: conn, dialect: dialect}
+	db := &DB{
+		conn:              conn,
+		dialect:           dialect,
+		hasAttachmentCols: true,
+		sessionsTable:     "sessions",
+		apiTokensTable:    "api_tokens",
+	}
 	if err := db.migrate(ctx); err != nil {
 		_ = conn.Close()
 		return nil, fmt.Errorf("migrate: %w", err)
@@ -185,6 +218,32 @@ func (db *DB) migrate(ctx context.Context) error {
 		// Fast path: if core tables already exist in the shared database, skip DDL round-trips.
 		var one int
 		if err := db.conn.QueryRowContext(ctx, `SELECT 1 FROM public.users LIMIT 1`).Scan(&one); err == nil || errors.Is(err, sql.ErrNoRows) {
+			var attCount int
+			if colErr := db.conn.QueryRowContext(ctx, `
+				SELECT COUNT(*)
+				FROM information_schema.columns
+				WHERE table_schema = 'public'
+				  AND table_name = 'logs'
+				  AND column_name IN ('attachment_name', 'attachment_path', 'attachment_size')
+			`).Scan(&attCount); colErr == nil {
+				db.hasAttachmentCols = attCount == 3
+				if !db.hasAttachmentCols {
+					slog.Info("logs table has no legacy attachment columns; querying without them", "dialect", db.dialect)
+				}
+			}
+			var hasSessions, hasLBSessions, hasAPITokens, hasLBAPITokens bool
+			_ = db.conn.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM information_schema.tables WHERE table_schema='public' AND table_name='sessions')`).Scan(&hasSessions)
+			_ = db.conn.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM information_schema.tables WHERE table_schema='public' AND table_name='lb_sessions')`).Scan(&hasLBSessions)
+			if !hasSessions && hasLBSessions {
+				db.sessionsTable = "lb_sessions"
+				slog.Info("using lb_sessions table", "dialect", db.dialect)
+			}
+			_ = db.conn.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM information_schema.tables WHERE table_schema='public' AND table_name='api_tokens')`).Scan(&hasAPITokens)
+			_ = db.conn.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM information_schema.tables WHERE table_schema='public' AND table_name='lb_api_tokens')`).Scan(&hasLBAPITokens)
+			if !hasAPITokens && hasLBAPITokens {
+				db.apiTokensTable = "lb_api_tokens"
+				slog.Info("using lb_api_tokens table", "dialect", db.dialect)
+			}
 			return nil
 		}
 		// Ensure tables exist with the shared schema (idempotent if already created).
@@ -468,19 +527,35 @@ func (db *DB) UpdatePassword(ctx context.Context, id, passwordHash string, clear
 // ---- Sessions ----
 
 func (db *DB) CreateSession(ctx context.Context, userID, tokenHash string, expiresAt time.Time) error {
+	now := time.Now().UTC()
+	if db.sessionTable() == "lb_sessions" {
+		_, err := db.exec(ctx,
+			`INSERT INTO lb_sessions (token_hash, user_id, expires_at, created_at) VALUES (?, ?, ?, ?)`,
+			tokenHash, userID, expiresAt.UTC(), now,
+		)
+		return err
+	}
 	_, err := db.exec(ctx,
 		`INSERT INTO sessions (id, user_id, token_hash, expires_at, created_at) VALUES (?, ?, ?, ?, ?)`,
-		uuid.NewString(), userID, tokenHash, expiresAt.UTC(), time.Now().UTC(),
+		uuid.NewString(), userID, tokenHash, expiresAt.UTC(), now,
 	)
 	return err
 }
 
 func (db *DB) GetSessionByTokenHash(ctx context.Context, tokenHash string) (models.Session, error) {
 	var s models.Session
-	err := db.queryRow(ctx,
-		`SELECT id, user_id, token_hash, expires_at, created_at FROM sessions WHERE token_hash = ?`,
-		tokenHash,
-	).Scan(&s.ID, &s.UserID, &s.TokenHash, &s.ExpiresAt, &s.CreatedAt)
+	var err error
+	if db.sessionTable() == "lb_sessions" {
+		err = db.queryRow(ctx,
+			`SELECT user_id, token_hash, expires_at, created_at FROM lb_sessions WHERE token_hash = ?`,
+			tokenHash,
+		).Scan(&s.UserID, &s.TokenHash, &s.ExpiresAt, &s.CreatedAt)
+	} else {
+		err = db.queryRow(ctx,
+			`SELECT id, user_id, token_hash, expires_at, created_at FROM sessions WHERE token_hash = ?`,
+			tokenHash,
+		).Scan(&s.ID, &s.UserID, &s.TokenHash, &s.ExpiresAt, &s.CreatedAt)
+	}
 	if errors.Is(err, sql.ErrNoRows) {
 		return models.Session{}, ErrNotFound
 	}
@@ -495,12 +570,12 @@ func (db *DB) GetSessionByTokenHash(ctx context.Context, tokenHash string) (mode
 }
 
 func (db *DB) DeleteSessionByTokenHash(ctx context.Context, tokenHash string) error {
-	_, err := db.exec(ctx, `DELETE FROM sessions WHERE token_hash = ?`, tokenHash)
+	_, err := db.exec(ctx, `DELETE FROM `+db.sessionTable()+` WHERE token_hash = ?`, tokenHash)
 	return err
 }
 
 func (db *DB) PruneExpiredSessions(ctx context.Context) error {
-	_, err := db.exec(ctx, `DELETE FROM sessions WHERE expires_at < ?`, time.Now().UTC())
+	_, err := db.exec(ctx, `DELETE FROM `+db.sessionTable()+` WHERE expires_at < ?`, time.Now().UTC())
 	return err
 }
 
@@ -894,12 +969,23 @@ func (db *DB) replaceLogTagsTx(ctx context.Context, tx *sql.Tx, userID, logID st
 
 func (db *DB) DeleteLog(ctx context.Context, userID, id string) (string, error) {
 	var attPath sql.NullString
-	err := db.queryRow(ctx, `SELECT attachment_path FROM logs WHERE id = ? AND user_id = ?`, id, userID).Scan(&attPath)
-	if errors.Is(err, sql.ErrNoRows) {
-		return "", ErrNotFound
-	}
-	if err != nil {
-		return "", err
+	if db.hasAttachmentCols {
+		err := db.queryRow(ctx, `SELECT attachment_path FROM logs WHERE id = ? AND user_id = ?`, id, userID).Scan(&attPath)
+		if errors.Is(err, sql.ErrNoRows) {
+			return "", ErrNotFound
+		}
+		if err != nil {
+			return "", err
+		}
+	} else {
+		var exists int
+		err := db.queryRow(ctx, `SELECT 1 FROM logs WHERE id = ? AND user_id = ?`, id, userID).Scan(&exists)
+		if errors.Is(err, sql.ErrNoRows) {
+			return "", ErrNotFound
+		}
+		if err != nil {
+			return "", err
+		}
 	}
 
 	_, _ = db.exec(ctx, `DELETE FROM log_tags WHERE log_id = ? AND user_id = ?`, id, userID)
@@ -939,9 +1025,10 @@ func (db *DB) GetLog(ctx context.Context, userID, id string) (models.Log, error)
 	var catID, catName, catColor, attName, attPath sql.NullString
 	var attSize sql.NullInt64
 
+	attCols := db.attachmentSelectSQL()
 	err := db.queryRow(ctx, `
 		SELECT l.id, l.user_id, l.message, l.category_id, COALESCE(c.name, ''), COALESCE(c.color, ''),
-		       l.pinned, l.attachment_name, l.attachment_path, l.attachment_size, l.created_at, l.updated_at
+		       l.pinned, `+attCols+`, l.created_at, l.updated_at
 		FROM logs l
 		LEFT JOIN categories c ON l.category_id = c.id
 		WHERE l.id = ? AND l.user_id = ?`, id, userID,
@@ -1004,9 +1091,10 @@ func (db *DB) ListLogs(ctx context.Context, f models.Filter) ([]models.Log, int,
 	}
 
 	if db.dialect == "postgres" {
+		attCols := db.attachmentSelectSQL()
 		listQuery := `
 			SELECT l.id, l.user_id, l.message, l.category_id, COALESCE(c.name, ''), COALESCE(c.color, ''),
-			       l.pinned, l.attachment_name, l.attachment_path, l.attachment_size, l.created_at, l.updated_at,
+			       l.pinned, ` + attCols + `, l.created_at, l.updated_at,
 			       COUNT(*) OVER() AS total_count,
 			       COALESCE((
 			         SELECT json_agg(json_build_object(
@@ -1075,9 +1163,10 @@ func (db *DB) ListLogs(ctx context.Context, f models.Filter) ([]models.Log, int,
 		return nil, 0, err
 	}
 
+	attCols := db.attachmentSelectSQL()
 	listQuery := `
 		SELECT DISTINCT l.id, l.user_id, l.message, l.category_id, COALESCE(c.name, ''), COALESCE(c.color, ''),
-		       l.pinned, l.attachment_name, l.attachment_path, l.attachment_size, l.created_at, l.updated_at
+		       l.pinned, ` + attCols + `, l.created_at, l.updated_at
 		FROM logs l
 		LEFT JOIN categories c ON l.category_id = c.id` + where + `
 		ORDER BY l.pinned DESC, l.created_at DESC
@@ -1176,7 +1265,11 @@ func (db *DB) buildWhere(f models.Filter) (string, []any) {
 		args = append(args, *f.Pinned)
 	}
 	if f.HasFile {
-		conds = append(conds, "l.attachment_path IS NOT NULL AND l.attachment_path <> ''")
+		if db.hasAttachmentCols {
+			conds = append(conds, "l.attachment_path IS NOT NULL AND l.attachment_path <> ''")
+		} else {
+			conds = append(conds, "1 = 0")
+		}
 	}
 	if f.Since != nil {
 		conds = append(conds, "l.created_at >= ?")
@@ -1247,6 +1340,9 @@ func (db *DB) fetchTagsForLogIDs(ctx context.Context, userID string, logIDs []st
 }
 
 func (db *DB) SetAttachment(ctx context.Context, userID, logID, name, path string, size int64) error {
+	if !db.hasAttachmentCols {
+		return errors.New("attachments are not supported by this database schema")
+	}
 	res, err := db.exec(ctx,
 		`UPDATE logs SET attachment_name = ?, attachment_path = ?, attachment_size = ?, updated_at = ? WHERE id = ? AND user_id = ?`,
 		name, path, size, time.Now().UTC(), logID, userID,
@@ -1262,6 +1358,9 @@ func (db *DB) SetAttachment(ctx context.Context, userID, logID, name, path strin
 }
 
 func (db *DB) ClearAttachment(ctx context.Context, userID, logID string) (string, error) {
+	if !db.hasAttachmentCols {
+		return "", errors.New("attachments are not supported by this database schema")
+	}
 	var attPath sql.NullString
 	err := db.queryRow(ctx, `SELECT attachment_path FROM logs WHERE id = ? AND user_id = ?`, logID, userID).Scan(&attPath)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -1637,7 +1736,7 @@ func (db *DB) StatsWithFilter(ctx context.Context, userID string, since *time.Ti
 func (db *DB) ListAPITokens(ctx context.Context, userID string) ([]models.APIToken, error) {
 	rows, err := db.query(ctx, `
 		SELECT id, user_id, name, token_prefix, token_hash, last_used_at, created_at
-		FROM api_tokens
+		FROM `+db.apiTokenTable()+`
 		WHERE user_id = ?
 		ORDER BY created_at DESC`, userID)
 	if err != nil {
@@ -1671,7 +1770,7 @@ func (db *DB) CreateAPIToken(ctx context.Context, userID, name, prefix, tokenHas
 		CreatedAt:   time.Now().UTC(),
 	}
 	_, err := db.exec(ctx,
-		`INSERT INTO api_tokens (id, user_id, name, token_prefix, token_hash, created_at) VALUES (?, ?, ?, ?, ?, ?)`,
+		`INSERT INTO `+db.apiTokenTable()+` (id, user_id, name, token_prefix, token_hash, created_at) VALUES (?, ?, ?, ?, ?, ?)`,
 		t.ID, t.UserID, t.Name, t.TokenPrefix, t.TokenHash, t.CreatedAt,
 	)
 	if err != nil {
@@ -1681,7 +1780,7 @@ func (db *DB) CreateAPIToken(ctx context.Context, userID, name, prefix, tokenHas
 }
 
 func (db *DB) DeleteAPIToken(ctx context.Context, userID, id string) error {
-	res, err := db.exec(ctx, `DELETE FROM api_tokens WHERE id = ? AND user_id = ?`, id, userID)
+	res, err := db.exec(ctx, `DELETE FROM `+db.apiTokenTable()+` WHERE id = ? AND user_id = ?`, id, userID)
 	if err != nil {
 		return err
 	}
@@ -1696,7 +1795,7 @@ func (db *DB) GetAPITokenByHash(ctx context.Context, tokenHash string) (models.A
 	var t models.APIToken
 	var lastUsed sql.NullTime
 	err := db.queryRow(ctx,
-		`SELECT id, user_id, name, token_prefix, token_hash, last_used_at, created_at FROM api_tokens WHERE token_hash = ?`,
+		`SELECT id, user_id, name, token_prefix, token_hash, last_used_at, created_at FROM `+db.apiTokenTable()+` WHERE token_hash = ?`,
 		tokenHash,
 	).Scan(&t.ID, &t.UserID, &t.Name, &t.TokenPrefix, &t.TokenHash, &lastUsed, &t.CreatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -1710,7 +1809,7 @@ func (db *DB) GetAPITokenByHash(ctx context.Context, tokenHash string) (models.A
 }
 
 func (db *DB) TouchAPIToken(ctx context.Context, id string) error {
-	_, err := db.exec(ctx, `UPDATE api_tokens SET last_used_at = ? WHERE id = ?`, time.Now().UTC(), id)
+	_, err := db.exec(ctx, `UPDATE `+db.apiTokenTable()+` SET last_used_at = ? WHERE id = ?`, time.Now().UTC(), id)
 	return err
 }
 

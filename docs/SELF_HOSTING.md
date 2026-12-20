@@ -30,13 +30,18 @@ cp .env.example .env
 
 | Variable | Scope | Purpose |
 |---|---|---|
+| `CLOUD_PROVIDER` | Server | Selects cloud backend: `supabase` (default), `arianet`, or `local`. |
 | `DATABASE_URL` | Server | Supabase/PostgreSQL Session Pooler URL (IPv4 compatible). |
 | `SUPABASE_URL` | Server | Supabase project URL (`https://<project-ref>.supabase.co`). |
 | `SUPABASE_ANON_KEY` | Server | Public anon key used for `lb_login` and `lb_verify_email`. |
-| `SUPABASE_SERVICE_ROLE_KEY` | Server-only | Privileged key used exclusively by the Go backend for `lb_register_pending_user` and `lb_issue_email_otp`. |
-| `TURNSTILE_SITE_KEY` | Public | Passed to the login page via `GET /api/config`. |
-| `TURNSTILE_SECRET_KEY` | Server-only | Used server-side with Cloudflare `siteverify`. |
-| `RESEND_API_KEY` | Server-only | Used server-side to send 6-digit OTP verification emails via Resend. |
+| `SUPABASE_SERVICE_ROLE_KEY` | Optional (Server-only) | **Not required** when using the `public-auth` Edge Function. Used only for optional direct Go-side signup/OTP RPCs. |
+| `ARIANET_URL` | Server | Arianet BaaS project URL (`https://<project-ref>.baas.arianet.app`). |
+| `ARIANET_ANON_KEY` | Server | Arianet anon key used for `lb_login`, `lb_verify_email`, and `/functions/v1/public-auth`. |
+| `ARIANET_SERVICE_ROLE_KEY` | Optional (Server-only) | **Not required** when using the `public-auth` Edge Function. Used only for optional direct Go-side signup/OTP RPCs. |
+| `ARIANET_DATABASE_URL` | Server-only | Optional direct PostgreSQL URL for Arianet (overrides `DATABASE_URL` when `CLOUD_PROVIDER=arianet`). |
+| `TURNSTILE_SITE_KEY` | Public | Passed to the login page via `GET /api/config`. Required for public cloud signup and Turnstile widget rendering. |
+| `TURNSTILE_SECRET_KEY` | Optional (Server-only) | **Not required** when using the `public-auth` Edge Function. Used only for optional direct Go-side `siteverify`. |
+| `RESEND_API_KEY` | Optional (Server-only) | **Not required** when using the `public-auth` Edge Function. Used only for optional direct Go-side OTP emails. |
 | `RESEND_FROM_EMAIL` | Server | Sender header, e.g. `"LogBook <noreply@yourdomain.com>"`. |
 | `NO_COLOR` | Server | If non-empty, disables colored terminal output. |
 | `TERM` | Server | Setting `TERM=dumb` disables colored terminal output. |
@@ -52,13 +57,16 @@ cp .env.example .env
 - Public signup (`POST /api/signup` with `"db_type": "local"`) is always enabled.
 - Rate limiting uses the local `lb_rate_limits` table.
 
-### Supabase (PostgreSQL) Mode
+### Supabase / Arianet (PostgreSQL/BaaS) Mode
 
-- Activated when `DATABASE_URL` and/or `SUPABASE_URL` + keys are configured.
-- Cloud signup (`cloud_signup_enabled` in `GET /api/config`) is enabled only when **all** of the following are set:
-  - `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY`
-  - `TURNSTILE_SECRET_KEY`
-  - `RESEND_API_KEY` and `RESEND_FROM_EMAIL`
+- Activated when `DATABASE_URL` / `ARIANET_DATABASE_URL` and/or provider URL + keys are configured.
+- Set `CLOUD_PROVIDER="arianet"` to route all `/rest/v1/rpc/lb_*` auth/signup calls (and optional direct Postgres connection) to Arianet instead of Supabase.
+- Public cloud signup (`public_signup_enabled` in `GET /api/config`) works via the provider's **`public-auth` Edge Function** (`POST {URL}/functions/v1/public-auth`) when **only** the following are set:
+  - Active provider URL and anon key (`SUPABASE_URL` + `SUPABASE_ANON_KEY`, or `ARIANET_URL` + `ARIANET_ANON_KEY`)
+  - `TURNSTILE_SITE_KEY` (public site key for the login UI widget)
+  - `SUPABASE_SERVICE_ROLE_KEY`, `ARIANET_SERVICE_ROLE_KEY`, `TURNSTILE_SECRET_KEY`, and `RESEND_API_KEY` are **not required** in this mode.
+- **Optional direct Go-side fallback:** If `SERVICE_ROLE_KEY`, `TURNSTILE_SECRET_KEY`, and `RESEND_API_KEY` + `RESEND_FROM_EMAIL` are all explicitly set, the Go server executes `lb_register_pending_user` / `lb_issue_email_otp`, Turnstile verification, and Resend email delivery directly.
+- **Graceful offline / login-only fallback:** If `TURNSTILE_SITE_KEY` is intentionally left empty (and direct server-side mode is not configured), the server starts cleanly for login and workspace operations, reports `public_signup_enabled: false` and `turnstile_enabled: false` in `GET /api/config`, and returns a clear JSON error (`PUBLIC_SIGNUP_DISABLED`) from `/api/signup` (non-local) and `/api/resend-otp`.
 - When cloud signup is enabled:
   1. The browser loads `turnstile_site_key` from `GET /api/config`.
   2. `POST /api/signup` verifies the Turnstile token, generates a 6-digit OTP, hashes it with SHA-256 hex, calls `lb_register_pending_user`, and emails the plaintext 6-digit code via Resend.
@@ -147,7 +155,7 @@ Expected failure codes in JSON `code`: `INVALID_OTP`, `OTP_EXPIRED`, `OTP_LOCKED
 
 ## Security Model
 
-- **Secret isolation:** `SUPABASE_SERVICE_ROLE_KEY`, `TURNSTILE_SECRET_KEY`, and `RESEND_API_KEY` are read exclusively by the Go process from `.env` or environment variables. They are never passed to HTML templates or returned by `/api/config`.
+- **Secret isolation:** `SUPABASE_SERVICE_ROLE_KEY`, `ARIANET_SERVICE_ROLE_KEY`, `TURNSTILE_SECRET_KEY`, `RESEND_API_KEY`, `DATABASE_URL`, and `ARIANET_DATABASE_URL` are read exclusively by the Go process from `.env` or environment variables. They are never passed to HTML templates or returned by `/api/config`.
 - **RLS & RPC-only access:** Client code never calls Supabase table endpoints (`.from(...)`). All Supabase authentication and verification calls go through locked-down `lb_*` RPCs.
 - **No plaintext passwords on disk:** Passwords use `v2:` (SHA-256 + bcrypt) or standard bcrypt hashes. Session tokens and OTP codes are stored as SHA-256 hex hashes.
 - **Git hygiene:** `.env` and `.env.*` are gitignored (only `.env.example` is tracked).

@@ -64,7 +64,7 @@ func main() {
 	loadDotEnv(filepath.Join(baseDir, ".env"))
 
 	addr := flag.String("addr", ":8080", "HTTP listen address")
-	pgURL := flag.String("db-url", os.Getenv("DATABASE_URL"), "PostgreSQL connection URL (postgres://...)")
+	pgURL := flag.String("db-url", "", "PostgreSQL connection URL (postgres://...)")
 	turso := flag.Bool("turso", false, "Use Turso remote database instead of local SQLite")
 	dbPath := flag.String("db", "logs.db", "SQLite database file path (or Turso URL like libsql://...)")
 	dbToken := flag.String("db-token", "", "Turso authentication token (for remote databases)")
@@ -79,8 +79,18 @@ func main() {
 		fmt.Println(version)
 		return
 	}
+	dbURLFlagSet := false
+	flag.Visit(func(f *flag.Flag) {
+		if f.Name == "db-url" {
+			dbURLFlagSet = true
+		}
+	})
 	serverAddr = *addr
 	noColor = *noColorFlag
+
+	cloudProvider := api.NormalizeCloudProvider(os.Getenv("CLOUD_PROVIDER"))
+	supabaseDBURL := os.Getenv("DATABASE_URL")
+	arianetDBURL := os.Getenv("ARIANET_DATABASE_URL")
 
 	configPath := filepath.Join(baseDir, "config.json")
 
@@ -94,8 +104,22 @@ func main() {
 		_ = json.Unmarshal(cfgFile, &fileCfg)
 	}
 
-	if *pgURL == "" {
-		*pgURL = fileCfg.DatabaseURL
+	if !dbURLFlagSet {
+		switch cloudProvider {
+		case api.CloudProviderArianet:
+			if strings.TrimSpace(arianetDBURL) != "" {
+				*pgURL = arianetDBURL
+			} else {
+				*pgURL = supabaseDBURL
+			}
+		case api.CloudProviderLocal:
+			*pgURL = ""
+		default:
+			*pgURL = supabaseDBURL
+		}
+		if *pgURL == "" && cloudProvider != api.CloudProviderLocal {
+			*pgURL = fileCfg.DatabaseURL
+		}
 	}
 
 	if *turso {
@@ -187,14 +211,21 @@ func main() {
 		PostgresDSN:            pgDSN,
 		MaxUpload:              *maxUpload,
 		WebFS:                  web,
+		CloudProvider:          cloudProvider,
 		SupabaseURL:            os.Getenv("SUPABASE_URL"),
 		SupabaseAnonKey:        os.Getenv("SUPABASE_ANON_KEY"),
 		SupabaseServiceRoleKey: os.Getenv("SUPABASE_SERVICE_ROLE_KEY"),
+		ArianetURL:             os.Getenv("ARIANET_URL"),
+		ArianetAnonKey:         os.Getenv("ARIANET_ANON_KEY"),
+		ArianetServiceRoleKey:  os.Getenv("ARIANET_SERVICE_ROLE_KEY"),
+		ArianetDatabaseURL:     arianetDBURL,
 		TurnstileSiteKey:       os.Getenv("TURNSTILE_SITE_KEY"),
 		TurnstileSecretKey:     os.Getenv("TURNSTILE_SECRET_KEY"),
 		ResendAPIKey:           os.Getenv("RESEND_API_KEY"),
 		ResendFromEmail:        os.Getenv("RESEND_FROM_EMAIL"),
 	})
+
+	printInfo("Cloud Provider: %s", cloudProvider)
 
 	if pgDSN != "" {
 		printInfo("Shared Database: Connecting to PostgreSQL in background...")
@@ -214,6 +245,27 @@ func main() {
 			}
 			printWarn("PostgreSQL connection failed (%v). Local SQLite remains available.", err)
 			srv.SetRemoteStatus("error", err.Error())
+		}()
+	}
+
+	if ariDSN := strings.TrimSpace(arianetDBURL); ariDSN != "" && ariDSN != pgDSN {
+		printInfo("Arianet Database: Connecting to PostgreSQL in background...")
+		go func() {
+			var ariDB *database.DB
+			var err error
+			for attempt := 1; attempt <= 2; attempt++ {
+				ariDB, err = database.Open(ariDSN)
+				if err == nil {
+					srv.SetArianetDB(ariDB)
+					printSuccess("Arianet Database: Connected (PostgreSQL)")
+					return
+				}
+				if attempt == 1 {
+					time.Sleep(2 * time.Second)
+				}
+			}
+			printWarn("Arianet PostgreSQL connection failed (%v).", err)
+			srv.SetArianetStatus("error", err.Error())
 		}()
 	}
 

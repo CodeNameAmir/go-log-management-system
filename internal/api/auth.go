@@ -18,9 +18,10 @@ import (
 )
 
 const (
-	sessionKey      = "session_token"
-	dbTypeKey       = "db_type"
-	sessionDuration = 7 * 24 * time.Hour
+	sessionKey       = "session_token"
+	dbTypeKey        = "db_type"
+	cloudProviderKey = "cloud_provider"
+	sessionDuration  = 7 * 24 * time.Hour
 )
 
 func hashToken(raw string) string {
@@ -115,10 +116,42 @@ func getUserID(r *http.Request) string {
 	return r.Header.Get("X-User-ID")
 }
 
-func (s *Server) cloudSignupEnabled() bool {
-	return s.supabase != nil && s.supabase.CanSignup() &&
+func (s *Server) authClientFor(requested string) (*SupabaseClient, string) {
+	switch strings.ToLower(strings.TrimSpace(requested)) {
+	case CloudProviderArianet:
+		return s.arianetClient, CloudProviderArianet
+	case CloudProviderSupabase:
+		return s.supabaseClient, CloudProviderSupabase
+	default:
+		if s.cloudProvider == CloudProviderArianet {
+			return s.arianetClient, CloudProviderArianet
+		}
+		return s.supabaseClient, CloudProviderSupabase
+	}
+}
+
+func (s *Server) directSignupEnabled(provider string) bool {
+	client, _ := s.authClientFor(provider)
+	return client != nil && client.CanSignup() &&
 		s.turnstile != nil && s.turnstile.Enabled() &&
 		s.resend != nil && s.resend.Enabled()
+}
+
+func (s *Server) edgePublicAuthEnabled(provider string) bool {
+	client, _ := s.authClientFor(provider)
+	return client != nil && client.CanPublicAuth() && s.turnstileSiteKey != ""
+}
+
+func (s *Server) providerSignupEnabled(provider string) bool {
+	return s.edgePublicAuthEnabled(provider) || s.directSignupEnabled(provider)
+}
+
+func (s *Server) cloudSignupEnabled() bool {
+	return s.providerSignupEnabled(s.cloudProvider)
+}
+
+func (s *Server) turnstileEnabled() bool {
+	return s.turnstileSiteKey != ""
 }
 
 func clientIPFromRequest(r *http.Request) string {
@@ -150,6 +183,7 @@ func (s *Server) handleSignup(w http.ResponseWriter, r *http.Request) {
 		Email          string `json:"email"`
 		Password       string `json:"password"`
 		DBType         string `json:"db_type"`
+		CloudProvider  string `json:"cloud_provider"`
 		TurnstileToken string `json:"turnstile_token"`
 	}
 	if err := readJSON(w, r, &req); err != nil {
@@ -163,8 +197,11 @@ func (s *Server) handleSignup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if !s.cloudSignupEnabled() {
-		writeError(w, http.StatusForbidden, "public registration is disabled for cloud database")
+	client, provider := s.authClientFor(req.CloudProvider)
+	useDirect := s.directSignupEnabled(provider)
+	useEdge := !useDirect && s.edgePublicAuthEnabled(provider)
+	if !useDirect && !useEdge {
+		writeCodeError(w, http.StatusForbidden, "PUBLIC_SIGNUP_DISABLED", "public registration is disabled for "+provider+" (URL, ANON_KEY, or TURNSTILE_SITE_KEY not configured)")
 		return
 	}
 
@@ -184,6 +221,25 @@ func (s *Server) handleSignup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if useEdge {
+		status, body, err := client.CallPublicAuth(r.Context(), map[string]any{
+			"action":          "signup",
+			"username":        username,
+			"email":           email,
+			"password":        password,
+			"turnstile_token": strings.TrimSpace(req.TurnstileToken),
+		})
+		if err != nil {
+			slog.Error("public-auth signup proxy failed", "provider", provider, "err", err)
+			writeCodeError(w, http.StatusBadGateway, "UPSTREAM_ERROR", "authentication service error")
+			return
+		}
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		w.WriteHeader(status)
+		_, _ = w.Write(body)
+		return
+	}
+
 	if err := s.turnstile.Verify(r.Context(), req.TurnstileToken, clientIPFromRequest(r)); err != nil {
 		slog.Warn("signup turnstile failed", "err", err)
 		writeCodeError(w, http.StatusBadRequest, "TURNSTILE_FAILED", "CAPTCHA verification failed. Please try again.")
@@ -198,7 +254,7 @@ func (s *Server) handleSignup(w http.ResponseWriter, r *http.Request) {
 	}
 	codeHash := hashToken(otp)
 
-	if err := s.supabase.RegisterPendingUser(r.Context(), username, email, password, codeHash, defaultOTPTTLMinutes); err != nil {
+	if err := client.RegisterPendingUser(r.Context(), username, email, password, codeHash, defaultOTPTTLMinutes); err != nil {
 		s.handleRegisterRPCError(w, err)
 		return
 	}
@@ -210,6 +266,7 @@ func (s *Server) handleSignup(w http.ResponseWriter, r *http.Request) {
 			"code":                 "EMAIL_DELIVERY_FAILED",
 			"verification_pending": true,
 			"email":                email,
+			"cloud_provider":       provider,
 		})
 		return
 	}
@@ -220,6 +277,7 @@ func (s *Server) handleSignup(w http.ResponseWriter, r *http.Request) {
 		"email":                 email,
 		"username":              username,
 		"db_type":               "postgres",
+		"cloud_provider":        provider,
 		"message":               "Account created. Please enter the 6-digit verification code sent to your email.",
 	})
 }
@@ -243,12 +301,12 @@ func (s *Server) handleRegisterRPCError(w http.ResponseWriter, err error) {
 		case "RATE_LIMITED":
 			writeCodeError(w, http.StatusTooManyRequests, rpcErr.Code, "Too many signup attempts. Please try again later.")
 		default:
-			slog.Error("supabase register rpc error", "code", rpcErr.Code, "msg", rpcErr.Message)
+			slog.Error("cloud register rpc error", "provider", s.configuredCloudProvider(), "code", rpcErr.Code, "msg", rpcErr.Message)
 			writeError(w, http.StatusBadGateway, "failed to create account")
 		}
 		return
 	}
-	slog.Error("supabase register failed", "err", err)
+	slog.Error("cloud register failed", "provider", s.configuredCloudProvider(), "err", err)
 	writeError(w, http.StatusBadGateway, "failed to create account")
 }
 
@@ -302,9 +360,10 @@ func (s *Server) handleLocalSignup(w http.ResponseWriter, r *http.Request, rawUs
 
 func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		Username string `json:"username"`
-		Password string `json:"password"`
-		DBType   string `json:"db_type"` // "postgres" or "local"
+		Username      string `json:"username"`
+		Password      string `json:"password"`
+		DBType        string `json:"db_type"`        // "postgres" or "local"
+		CloudProvider string `json:"cloud_provider"` // "supabase" or "arianet"
 	}
 	if err := readJSON(w, r, &req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid json")
@@ -318,17 +377,28 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	authClient, selectedProvider := s.authClientFor(req.CloudProvider)
+
 	dbType := strings.ToLower(strings.TrimSpace(req.DBType))
 	if dbType != "postgres" && dbType != "local" {
-		if s.getRemoteDB() != nil || (s.supabase != nil && s.supabase.Enabled()) {
+		if s.getRemoteDB() != nil || (authClient != nil && authClient.Enabled()) {
 			dbType = "postgres"
 		} else {
 			dbType = "local"
 		}
 	}
 
-	if dbType == "postgres" && s.supabase != nil && s.supabase.Enabled() {
-		s.handleSupabaseLogin(w, r, username, password)
+	if dbType == "postgres" && strings.TrimSpace(req.CloudProvider) != "" {
+		if authClient == nil || !authClient.Enabled() {
+			writeError(w, http.StatusServiceUnavailable, selectedProvider+" is not configured on the server.")
+			return
+		}
+		s.handleCloudLogin(w, r, authClient, selectedProvider, username, password)
+		return
+	}
+
+	if dbType == "postgres" && authClient != nil && authClient.Enabled() {
+		s.handleCloudLogin(w, r, authClient, selectedProvider, username, password)
 		return
 	}
 
@@ -336,7 +406,7 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	if dbType == "postgres" {
 		db = s.getRemoteDB()
 		if db == nil {
-			writeError(w, http.StatusServiceUnavailable, "PostgreSQL is not configured. Set DATABASE_URL in .env on the server.")
+			writeError(w, http.StatusServiceUnavailable, "PostgreSQL is not configured. Set DATABASE_URL (or ARIANET_DATABASE_URL for Arianet) in .env on the server.")
 			return
 		}
 	} else {
@@ -392,7 +462,12 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleSupabaseLogin(w http.ResponseWriter, r *http.Request, identifier, password string) {
-	res, err := s.supabase.Login(r.Context(), identifier, password)
+	client, provider := s.authClientFor("")
+	s.handleCloudLogin(w, r, client, provider, identifier, password)
+}
+
+func (s *Server) handleCloudLogin(w http.ResponseWriter, r *http.Request, client *SupabaseClient, provider, identifier, password string) {
+	res, err := client.Login(r.Context(), identifier, password)
 	if err != nil {
 		var rpcErr *RPCError
 		if errors.As(err, &rpcErr) {
@@ -402,6 +477,7 @@ func (s *Server) handleSupabaseLogin(w http.ResponseWriter, r *http.Request, ide
 					"error":                       "Email address is not verified. Please verify your email with the 6-digit code.",
 					"code":                        "EMAIL_NOT_VERIFIED",
 					"email_verification_required": true,
+					"cloud_provider":              provider,
 				}
 				if strings.Contains(identifier, "@") {
 					payload["email"] = strings.ToLower(identifier)
@@ -416,12 +492,12 @@ func (s *Server) handleSupabaseLogin(w http.ResponseWriter, r *http.Request, ide
 					writeError(w, http.StatusUnauthorized, "invalid username/email or password")
 					return
 				}
-				slog.Error("supabase login rpc error", "code", rpcErr.Code, "status", rpcErr.StatusCode, "msg", rpcErr.Message)
+				slog.Error("cloud login rpc error", "provider", provider, "code", rpcErr.Code, "status", rpcErr.StatusCode, "msg", rpcErr.Message)
 				writeError(w, http.StatusBadGateway, "authentication service error")
 				return
 			}
 		}
-		slog.Error("supabase login failed", "err", err)
+		slog.Error("cloud login failed", "provider", provider, "err", err)
 		writeError(w, http.StatusBadGateway, "authentication service unavailable")
 		return
 	}
@@ -444,28 +520,31 @@ func (s *Server) handleSupabaseLogin(w http.ResponseWriter, r *http.Request, ide
 	}
 	s.sessMu.Unlock()
 
-	s.setAuthCookies(w, res.Token, "postgres", expiresAt)
+	s.setAuthCookiesWithProvider(w, res.Token, "postgres", provider, expiresAt)
 
 	writeJSON(w, http.StatusOK, map[string]any{
 		"id":                   res.User.ID,
 		"username":             res.User.Username,
 		"db_type":              "postgres",
+		"cloud_provider":       provider,
 		"must_change_password": res.User.MustChangePassword,
 	})
 }
 
 func (s *Server) handleVerifyEmail(w http.ResponseWriter, r *http.Request) {
-	if s.supabase == nil || !s.supabase.Enabled() {
-		writeError(w, http.StatusServiceUnavailable, "email verification is not configured")
-		return
-	}
-
 	var req struct {
-		Email string `json:"email"`
-		Code  string `json:"code"`
+		Email         string `json:"email"`
+		Code          string `json:"code"`
+		CloudProvider string `json:"cloud_provider"`
 	}
 	if err := readJSON(w, r, &req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid json")
+		return
+	}
+
+	client, provider := s.authClientFor(req.CloudProvider)
+	if client == nil || !client.Enabled() {
+		writeError(w, http.StatusServiceUnavailable, "email verification is not configured for "+provider)
 		return
 	}
 
@@ -480,7 +559,7 @@ func (s *Server) handleVerifyEmail(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	res, err := s.supabase.VerifyEmail(r.Context(), email, code)
+	res, err := client.VerifyEmail(r.Context(), email, code)
 	if err != nil {
 		var rpcErr *RPCError
 		if errors.As(err, &rpcErr) && rpcErr.Code == "RATE_LIMITED" {
@@ -517,13 +596,9 @@ func (s *Server) handleVerifyEmail(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleResendOTP(w http.ResponseWriter, r *http.Request) {
-	if !s.cloudSignupEnabled() {
-		writeError(w, http.StatusServiceUnavailable, "email verification resend is not configured")
-		return
-	}
-
 	var req struct {
 		Email          string `json:"email"`
+		CloudProvider  string `json:"cloud_provider"`
 		TurnstileToken string `json:"turnstile_token"`
 	}
 	if err := readJSON(w, r, &req); err != nil {
@@ -531,9 +606,34 @@ func (s *Server) handleResendOTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	client, provider := s.authClientFor(req.CloudProvider)
+	useDirect := s.directSignupEnabled(provider)
+	useEdge := !useDirect && s.edgePublicAuthEnabled(provider)
+	if !useDirect && !useEdge {
+		writeCodeError(w, http.StatusServiceUnavailable, "PUBLIC_SIGNUP_DISABLED", "email verification resend is disabled for "+provider+" (URL, ANON_KEY, or TURNSTILE_SITE_KEY not configured)")
+		return
+	}
+
 	email := strings.ToLower(strings.TrimSpace(req.Email))
 	if email == "" || !strings.Contains(email, "@") {
 		writeCodeError(w, http.StatusBadRequest, "INVALID_EMAIL", "valid email address is required")
+		return
+	}
+
+	if useEdge {
+		status, body, err := client.CallPublicAuth(r.Context(), map[string]any{
+			"action":          "resend_otp",
+			"email":           email,
+			"turnstile_token": strings.TrimSpace(req.TurnstileToken),
+		})
+		if err != nil {
+			slog.Error("public-auth resend_otp proxy failed", "provider", provider, "err", err)
+			writeCodeError(w, http.StatusBadGateway, "UPSTREAM_ERROR", "authentication service error")
+			return
+		}
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		w.WriteHeader(status)
+		_, _ = w.Write(body)
 		return
 	}
 
@@ -551,7 +651,7 @@ func (s *Server) handleResendOTP(w http.ResponseWriter, r *http.Request) {
 	}
 	codeHash := hashToken(otp)
 
-	res, err := s.supabase.IssueEmailOTP(r.Context(), email, codeHash, defaultOTPTTLMinutes)
+	res, err := client.IssueEmailOTP(r.Context(), email, codeHash, defaultOTPTTLMinutes)
 	if err != nil {
 		var rpcErr *RPCError
 		if errors.As(err, &rpcErr) {
@@ -588,6 +688,10 @@ func (s *Server) handleResendOTP(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) setAuthCookies(w http.ResponseWriter, rawToken, dbType string, expiresAt time.Time) {
+	s.setAuthCookiesWithProvider(w, rawToken, dbType, "", expiresAt)
+}
+
+func (s *Server) setAuthCookiesWithProvider(w http.ResponseWriter, rawToken, dbType, provider string, expiresAt time.Time) {
 	http.SetCookie(w, &http.Cookie{
 		Name:     sessionKey,
 		Value:    rawToken,
@@ -604,6 +708,24 @@ func (s *Server) setAuthCookies(w http.ResponseWriter, rawToken, dbType string, 
 		HttpOnly: true,
 		SameSite: http.SameSiteLaxMode,
 	})
+	if provider != "" {
+		http.SetCookie(w, &http.Cookie{
+			Name:     cloudProviderKey,
+			Value:    provider,
+			Path:     "/",
+			Expires:  expiresAt,
+			HttpOnly: true,
+			SameSite: http.SameSiteLaxMode,
+		})
+	} else {
+		http.SetCookie(w, &http.Cookie{
+			Name:     cloudProviderKey,
+			Value:    "",
+			Path:     "/",
+			MaxAge:   -1,
+			HttpOnly: true,
+		})
+	}
 }
 
 func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
@@ -615,7 +737,7 @@ func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 		_ = s.dbFor(r).DeleteSessionByTokenHash(r.Context(), tokHash)
 	}
 
-	for _, name := range []string{sessionKey, dbTypeKey} {
+	for _, name := range []string{sessionKey, dbTypeKey, cloudProviderKey} {
 		http.SetCookie(w, &http.Cookie{
 			Name:     name,
 			Value:    "",

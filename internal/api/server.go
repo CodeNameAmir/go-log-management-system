@@ -35,11 +35,18 @@ type Server struct {
 	mu           sync.RWMutex
 	dbRemote     database.Storer
 	pgDSN        string
-	pgStatus     string // "unconfigured" | "connecting" | "connected" | "error"
-	pgError      string
+	pgStatus         string // "unconfigured" | "connecting" | "connected" | "error"
+	pgError          string
+	dbArianet        database.Storer
+	arianetDSN       string
+	arianetStatus    string // "unconfigured" | "connecting" | "connected" | "error"
+	arianetError     string
+	cloudProvider    string // "local" | "supabase" | "arianet"
 	sessMu           sync.RWMutex
 	sessionCache     map[string]cachedSession
 	supabase         *SupabaseClient
+	supabaseClient   *SupabaseClient
+	arianetClient    *SupabaseClient
 	turnstile        *TurnstileClient
 	resend           *ResendClient
 	turnstileSiteKey string
@@ -52,13 +59,34 @@ type Config struct {
 	PostgresDSN            string
 	MaxUpload              int64 // bytes
 	WebFS                  fs.FS
+	CloudProvider          string
 	SupabaseURL            string
 	SupabaseAnonKey        string
 	SupabaseServiceRoleKey string
+	ArianetURL             string
+	ArianetAnonKey         string
+	ArianetServiceRoleKey  string
+	ArianetDatabaseURL     string
 	TurnstileSiteKey       string
 	TurnstileSecretKey     string
 	ResendAPIKey           string
 	ResendFromEmail        string
+}
+
+func resolveCloudAuthConfig(cfg Config) (provider, rpcURL, anonKey, serviceRoleKey, pgDSN string) {
+	provider = NormalizeCloudProvider(cfg.CloudProvider)
+	switch provider {
+	case CloudProviderArianet:
+		pgDSN = strings.TrimSpace(cfg.ArianetDatabaseURL)
+		if pgDSN == "" {
+			pgDSN = strings.TrimSpace(cfg.PostgresDSN)
+		}
+		return provider, cfg.ArianetURL, cfg.ArianetAnonKey, cfg.ArianetServiceRoleKey, pgDSN
+	case CloudProviderLocal:
+		return provider, "", "", "", strings.TrimSpace(cfg.PostgresDSN)
+	default:
+		return CloudProviderSupabase, cfg.SupabaseURL, cfg.SupabaseAnonKey, cfg.SupabaseServiceRoleKey, strings.TrimSpace(cfg.PostgresDSN)
+	}
 }
 
 // NewServer constructs a Server with all routes registered.
@@ -73,26 +101,46 @@ func NewServer(dbLocal, dbRemote database.Storer, broker *Broker, cfg Config) *S
 		cfg.ConfigPath = "config.json"
 	}
 
+	cloudProvider, _, _, _, resolvedPGDSN := resolveCloudAuthConfig(cfg)
+	arianetDSN := strings.TrimSpace(cfg.ArianetDatabaseURL)
+
 	pgStatus := "unconfigured"
 	if dbRemote != nil {
 		pgStatus = "connected"
-	} else if strings.TrimSpace(cfg.PostgresDSN) != "" {
+	} else if resolvedPGDSN != "" {
 		pgStatus = "connecting"
 	}
 
+	arianetStatus := "unconfigured"
+	if arianetDSN != "" {
+		arianetStatus = "connecting"
+	}
+
+	supabaseClient := NewCloudAuthClient(CloudProviderSupabase, cfg.SupabaseURL, cfg.SupabaseAnonKey, cfg.SupabaseServiceRoleKey)
+	arianetClient := NewCloudAuthClient(CloudProviderArianet, cfg.ArianetURL, cfg.ArianetAnonKey, cfg.ArianetServiceRoleKey)
+	defaultClient := supabaseClient
+	if cloudProvider == CloudProviderArianet {
+		defaultClient = arianetClient
+	}
+
 	s := &Server{
-		mux:          http.NewServeMux(),
-		broker:       broker,
-		webFS:        cfg.WebFS,
-		uploadDir:    cfg.UploadDir,
-		configPath:   cfg.ConfigPath,
-		maxUpload:    cfg.MaxUpload,
-		dbLocal:      dbLocal,
-		dbRemote:     dbRemote,
-		pgDSN:            strings.TrimSpace(cfg.PostgresDSN),
+		mux:              http.NewServeMux(),
+		broker:           broker,
+		webFS:            cfg.WebFS,
+		uploadDir:        cfg.UploadDir,
+		configPath:       cfg.ConfigPath,
+		maxUpload:        cfg.MaxUpload,
+		dbLocal:          dbLocal,
+		dbRemote:         dbRemote,
+		pgDSN:            resolvedPGDSN,
 		pgStatus:         pgStatus,
+		arianetDSN:       arianetDSN,
+		arianetStatus:    arianetStatus,
+		cloudProvider:    cloudProvider,
 		sessionCache:     make(map[string]cachedSession),
-		supabase:         NewSupabaseClient(cfg.SupabaseURL, cfg.SupabaseAnonKey, cfg.SupabaseServiceRoleKey),
+		supabase:         defaultClient,
+		supabaseClient:   supabaseClient,
+		arianetClient:    arianetClient,
 		turnstile:        NewTurnstileClient(cfg.TurnstileSecretKey),
 		resend:           NewResendClient(cfg.ResendAPIKey, cfg.ResendFromEmail),
 		turnstileSiteKey: strings.TrimSpace(cfg.TurnstileSiteKey),
@@ -138,7 +186,7 @@ func (s *Server) routes() {
 		}
 		mode := "local"
 		if db.Dialect() == "postgres" {
-			mode = "supabase"
+			mode = s.requestCloudProvider(r)
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"mode": mode, "dialect": db.Dialect()})
 	}))
@@ -200,8 +248,17 @@ func (s *Server) routes() {
 
 func (s *Server) dbFor(r *http.Request) database.Storer {
 	if c, err := r.Cookie(dbTypeKey); err == nil && c.Value == "postgres" {
+		provider := s.requestCloudProvider(r)
 		s.mu.RLock()
-		rem := s.dbRemote
+		var rem database.Storer
+		if provider == CloudProviderArianet {
+			rem = s.dbArianet
+			if rem == nil && s.cloudProvider == CloudProviderArianet {
+				rem = s.dbRemote
+			}
+		} else {
+			rem = s.dbRemote
+		}
 		s.mu.RUnlock()
 		if rem != nil {
 			return rem
@@ -239,6 +296,28 @@ func (s *Server) SetRemoteStatus(status, errMsg string) {
 	s.mu.Lock()
 	s.pgStatus = status
 	s.pgError = errMsg
+	s.mu.Unlock()
+}
+
+// SetArianetDB attaches a connected Arianet PostgreSQL store to the running server.
+func (s *Server) SetArianetDB(db database.Storer) {
+	s.mu.Lock()
+	if s.dbArianet != nil {
+		_ = s.dbArianet.Close()
+	}
+	s.dbArianet = db
+	if db != nil {
+		s.arianetStatus = "connected"
+		s.arianetError = ""
+	}
+	s.mu.Unlock()
+}
+
+// SetArianetStatus updates the background Arianet PostgreSQL connection status.
+func (s *Server) SetArianetStatus(status, errMsg string) {
+	s.mu.Lock()
+	s.arianetStatus = status
+	s.arianetError = errMsg
 	s.mu.Unlock()
 }
 
@@ -348,10 +427,7 @@ func (s *Server) handleBootstrap(w http.ResponseWriter, r *http.Request) {
 		stats.ByDay = []models.DayCount{}
 	}
 
-	label := "Local SQLite"
-	if db.Dialect() == "postgres" {
-		label = "Supabase Postgres"
-	}
+	label := s.storageLabelForRequest(r, db)
 
 	writeJSON(w, http.StatusOK, map[string]any{
 		"user": map[string]any{
@@ -369,28 +445,89 @@ func (s *Server) handleBootstrap(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+func (s *Server) configuredCloudProvider() string {
+	if s.cloudProvider == CloudProviderLocal {
+		return CloudProviderLocal
+	}
+	s.mu.RLock()
+	hasCloudDB := s.dbRemote != nil || s.pgDSN != ""
+	s.mu.RUnlock()
+	hasCloudAuth := s.supabase != nil && s.supabase.Enabled()
+	if !hasCloudDB && !hasCloudAuth {
+		return CloudProviderLocal
+	}
+	if s.cloudProvider == CloudProviderArianet {
+		return CloudProviderArianet
+	}
+	return CloudProviderSupabase
+}
+
+func (s *Server) requestCloudProvider(r *http.Request) string {
+	if r != nil {
+		if c, err := r.Cookie(cloudProviderKey); err == nil {
+			p := strings.ToLower(strings.TrimSpace(c.Value))
+			if p == CloudProviderArianet || p == CloudProviderSupabase {
+				return p
+			}
+		}
+	}
+	return s.configuredCloudProvider()
+}
+
+func (s *Server) storageLabelFor(db database.Storer) string {
+	return s.storageLabelForRequest(nil, db)
+}
+
+func (s *Server) storageLabelForRequest(r *http.Request, db database.Storer) string {
+	if db != nil && db.Dialect() == "postgres" {
+		if s.requestCloudProvider(r) == CloudProviderArianet {
+			return "Arianet Postgres"
+		}
+		return "Supabase Postgres"
+	}
+	return "Local SQLite"
+}
+
 func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
 	s.mu.RLock()
 	pgReady := s.dbRemote != nil
 	pgStatus := s.pgStatus
 	pgErr := s.pgError
+	ariReady := s.dbArianet != nil
+	ariStatus := s.arianetStatus
+	ariErr := s.arianetError
 	s.mu.RUnlock()
 
 	active := s.dbFor(r)
-	label := "Local SQLite"
-	if active.Dialect() == "postgres" {
-		label = "Supabase Postgres"
-	}
+	label := s.storageLabelForRequest(r, active)
+	provider := s.configuredCloudProvider()
+	signupEnabled := s.cloudSignupEnabled()
+	turnstileEnabled := s.turnstileEnabled()
+	supabaseConfigured := s.supabaseClient != nil && s.supabaseClient.Enabled()
+	arianetConfigured := s.arianetClient != nil && s.arianetClient.Enabled()
+	supabaseSignupEnabled := s.providerSignupEnabled(CloudProviderSupabase)
+	arianetSignupEnabled := s.providerSignupEnabled(CloudProviderArianet)
+
 	writeJSON(w, http.StatusOK, map[string]any{
-		"dialect":               active.Dialect(),
-		"storage_label":         label,
-		"postgres_connected":    pgReady,
-		"postgres_status":       pgStatus,
-		"postgres_error":        pgErr,
-		"local_signup_enabled":  true,
-		"cloud_signup_enabled":  s.cloudSignupEnabled(),
-		"supabase_auth_enabled": s.supabase != nil && s.supabase.Enabled(),
-		"turnstile_site_key":    s.turnstileSiteKey,
+		"dialect":                    active.Dialect(),
+		"storage_label":              label,
+		"cloud_provider":             provider,
+		"postgres_connected":         pgReady,
+		"postgres_status":            pgStatus,
+		"postgres_error":             pgErr,
+		"arianet_postgres_connected": ariReady,
+		"arianet_postgres_status":    ariStatus,
+		"arianet_postgres_error":     ariErr,
+		"local_signup_enabled":       true,
+		"cloud_signup_enabled":       signupEnabled,
+		"public_signup_enabled":      signupEnabled,
+		"supabase_configured":        supabaseConfigured,
+		"arianet_configured":         arianetConfigured,
+		"supabase_signup_enabled":    supabaseSignupEnabled,
+		"arianet_signup_enabled":     arianetSignupEnabled,
+		"supabase_auth_enabled":      supabaseConfigured || arianetConfigured,
+		"turnstile_enabled":          turnstileEnabled,
+		"turnstile_site_key":         s.turnstileSiteKey,
 	})
 }
 
