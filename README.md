@@ -1,40 +1,60 @@
 # Logbook — Structured Log Management System
 
-A self-hosted web application for managing, searching, tagging, and visualizing structured log entries with support for **Supabase PostgreSQL** (shared cloud database) and **Local SQLite**.
+A self-hosted Go backend and web UI for managing, searching, tagging, and visualizing structured log entries, supporting both **Local SQLite** and **Supabase (PostgreSQL)** modes.
 
 ## Features
 
-- **Dual Database Support**: Connect to a shared **Supabase PostgreSQL** database (via `.env` `DATABASE_URL`) and/or use **Local SQLite** (`logs.db`).
-- **Tag & Category Organization**: Organize logs with color-coded categories and `#tags` (with inline tag creation and filtering).
-- **Modern Logbook UI**: Dark/Light theme, English & Persian (RTL) support, collapsible sidebar, desktop table + mobile cards, and Log Details modal.
-- **Persistent Sessions & Security**: Per-user isolated data, `v2:` (SHA-256 + bcrypt) & standard bcrypt password verification, persistent database sessions, and rate limiting (`lb_rate_limits`).
-- **Access Control**: Public registration is enabled for **Local SQLite** and disabled for **Supabase PostgreSQL** (accounts are created by an administrator or via `--add-user`).
+- **Dual Storage Modes**: Run offline with **Local SQLite** (`logs.db`) or connect to a shared **Supabase PostgreSQL** database (`DATABASE_URL` + `lb_*` RPC authentication).
+- **Cloud Signup & Verification**: Optional email-verified signup powered by **Cloudflare Turnstile** CAPTCHA, **Resend** 6-digit OTP emails, and locked-down Supabase `SECURITY DEFINER` RPCs.
+- **Tag & Category Organization**: Organize logs with color-coded categories and `#tags` with filtering and inline creation.
+- **Modern Web UI**: Dark/Light theme, English & Persian (RTL) support, responsive desktop table and mobile cards, and Log Details modal.
+- **Sessions & Rate Limiting**: Per-user data isolation, `v2:` (SHA-256 + bcrypt) and standard bcrypt password verification, persistent database sessions, and rate limiting (`lb_rate_limits`).
 - **API Tokens & Webhooks**: Generate `lbk_...` API tokens in Workspace Settings and ingest logs via `POST /api/ingest`.
-- **Analytics Dashboard**: 30-day activity bar chart, logs by category, and tag distribution.
-- **File Attachments & Import/Export**: Attach files to logs and import/export via JSON or CSV.
-- **Real-time Updates**: Live updates via Server-Sent Events (SSE) and optional system tray icon.
+- **Analytics, Attachments & Import/Export**: 30-day activity charts, file attachments, JSON/CSV import and export, real-time SSE updates, and optional system tray icon.
+
+## Architecture Overview
+
+- **Local SQLite Mode**: Stores users, sessions, logs, categories, tags, API tokens, and rate limits in a local SQLite file (`logs.db`, WAL mode with foreign keys enabled) or a Turso `libsql://` database. Public registration is always enabled for Local SQLite.
+- **Supabase (PostgreSQL) Mode**: Uses `DATABASE_URL` (Session Pooler recommended for IPv4 compatibility) for workspace data and calls locked-down Supabase `SECURITY DEFINER` RPCs under `/rest/v1/rpc/lb_*` for authentication and signup.
+- **Runtime Configuration (`GET /api/config`)**: Exposes non-secret feature flags and the active storage state to the login UI (`dialect`, `storage_label`, `postgres_connected`, `postgres_status`, `postgres_error`, `local_signup_enabled`, `cloud_signup_enabled`, `supabase_auth_enabled`, and public `turnstile_site_key`).
+- **Cloud Signup Flow**: Requires all three server-side integrations (`SUPABASE_SERVICE_ROLE_KEY`, `TURNSTILE_SECRET_KEY`, and `RESEND_API_KEY` + `RESEND_FROM_EMAIL`). The server verifies the Turnstile token, generates a 6-digit OTP, stores its SHA-256 hex digest via `lb_register_pending_user`, and sends the code via Resend. Users complete verification through `POST /api/verify-email` (`lb_verify_email`) or request a new code via `POST /api/resend-otp` (`lb_issue_email_otp`).
+
+For full deployment instructions, Supabase RPC contracts, and Turnstile hostname notes, see [docs/SELF_HOSTING.md](docs/SELF_HOSTING.md).
+
+## Prerequisites
+
+- **Go `1.25.0`** or newer (matching `go.mod`)
+- **CGO enabled** with a C compiler (required by `github.com/mattn/go-sqlite3`)
+- Optional: A **Supabase** project, **Cloudflare Turnstile** widget, and **Resend** verified sender domain for cloud signup and email OTP verification.
 
 ## Quick Start
 
 ### 1. Local SQLite (Default)
+
 ```bash
 go build -o log-server .
 ./log-server
 ```
-Open `http://localhost:8080`, select **Local SQLite**, and create a local account via **Sign Up** (or via CLI `--add-user username:password`).
 
-### 2. Shared Supabase PostgreSQL (`.env`)
-Copy `.env.example` to `.env` and set your Supabase **Session Pooler** connection string (IPv4 compatible):
-```env
-DATABASE_URL=postgresql://postgres.<project-ref>:<password>@aws-0-<region>.pooler.supabase.com:5432/postgres
+Open `http://localhost:8080`, select **Local SQLite**, and create an account via **Sign Up** (or via CLI `--add-user username:password`).
+
+### 2. Supabase (PostgreSQL) Mode
+
+Copy `.env.example` to `.env` and fill in your values:
+
+```bash
+cp .env.example .env
 ```
-> `.env` is ignored by `.gitignore` so your database credentials stay private on the server.
 
-Then run:
+> `.env` is ignored by `.gitignore`. Always wrap values containing `<` or `>` (such as `RESEND_FROM_EMAIL="LogBook <noreply@yourdomain.com>"`) in double quotes for Zsh/Bash compatibility.
+
+Run the server:
+
 ```bash
 ./log-server
 ```
-Open `http://localhost:8080`, select **Supabase Postgres**, and sign in with your existing account.
+
+Open `http://localhost:8080`, select **Supabase Postgres**, and sign in or complete email-verified signup.
 
 ## CLI Flags
 
@@ -47,7 +67,7 @@ Open `http://localhost:8080`, select **Supabase Postgres**, and sign in with you
 | `-turso` | `false` | Use Turso URL/token from `config.json` |
 | `-add-user` | `""` | Create a user (`username:password`) and exit |
 | `-uploads` | `uploads` | Upload directory |
-| `-max-upload` | `1073741824` | Max upload size (bytes) |
+| `-max-upload` | `1073741824` | Max upload size in bytes (1 GiB) |
 | `-debug` | `false` | Enable debug logging |
 | `-no-color` | `false` | Disable colored terminal output |
 | `-version` | `false` | Print version and exit |
@@ -63,11 +83,18 @@ curl -X POST "http://localhost:8080/api/ingest" \
   -d '{"message":"Deploy completed","category":"Deployment","tags":["prod","nginx"]}'
 ```
 
-## Development & Tests
+## Security Summary
+
+- **Secret Isolation**: `SUPABASE_SERVICE_ROLE_KEY`, `TURNSTILE_SECRET_KEY`, and `RESEND_API_KEY` stay strictly in `.env` and server memory. None are returned by `/api/config` or embedded in frontend templates.
+- **RPC-Only Supabase Auth**: No direct table REST calls (`.from(...)`) are used from client code; all Supabase auth/signup requests go through `/rest/v1/rpc/lb_*`.
+- **Password & Token Hygiene**: Passwords are hashed (`v2:` SHA-256 + bcrypt or standard bcrypt), sessions are stored by SHA-256 hash, and OTP codes are stored as SHA-256 hex digests.
+- **Turnstile Hostnames**: For local testing, `localhost` works in Cloudflare Turnstile widget allowlists, while LAN IPs (e.g., `192.168.x.x`) are not matched by default and must be replaced by a domain or tested on `localhost` / Cloudflare test keys.
+
+## Development & Verification
 
 ```bash
-go test -v ./...
 go vet ./...
+go test ./...
 go build -o log-server .
 ```
 
@@ -75,14 +102,14 @@ go build -o log-server .
 
 Pre-built binaries and archives for **Windows (`amd64`)**, **Linux (`amd64`)**, and **macOS (`arm64`)** are published on the [GitHub Releases](https://github.com/CodeNameAmir/go-log-management-system/releases) page.
 
-To publish a new release, create and push a semantic version tag starting with `v`:
+To publish a new release, push a semantic version tag starting with `v`:
 
 ```bash
 git tag v1.3.2
 git push origin v1.3.2
 ```
 
-Pushing a `v*` tag automatically triggers the [Release workflow](.github/workflows/release.yml) in GitHub Actions, which runs tests, builds native binaries with CGO enabled and embedded assets, injects the tag version into the binary, and publishes the GitHub Release once all platform builds succeed.
+This triggers the [Release workflow](.github/workflows/release.yml), which runs tests, builds native CGO-enabled binaries with embedded assets, and publishes the release.
 
 ## License
 
