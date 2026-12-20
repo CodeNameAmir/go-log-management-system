@@ -48,7 +48,10 @@ const (
 	colorBold   = "\033[1m"
 )
 
-var serverAddr string
+var (
+	serverAddr string
+	appBaseDir string
+)
 
 // colorEnabled is detected once at startup based on the terminal capabilities.
 var colorEnabled = detectColorSupport()
@@ -72,6 +75,7 @@ func main() {
 	uploadDir := flag.String("uploads", "uploads", "Directory for uploaded files")
 	maxUpload := flag.Int64("max-upload", 1<<30, "Max upload size in bytes (default 1 GiB)")
 	debug := flag.Bool("debug", false, "Enable debug logging")
+	noOpen := flag.Bool("no-open", false, "Do not automatically open the web UI in the default browser")
 	noColorFlag := flag.Bool("no-color", false, "Disable colored terminal output")
 	showVersion := flag.Bool("version", false, "Print version and exit")
 	flag.Parse()
@@ -86,6 +90,7 @@ func main() {
 		}
 	})
 	serverAddr = *addr
+	appBaseDir = baseDir
 	noColor = *noColorFlag
 
 	cloudProvider := api.NormalizeCloudProvider(os.Getenv("CLOUD_PROVIDER"))
@@ -278,12 +283,28 @@ func main() {
 		IdleTimeout:       120 * time.Second,
 	}
 
+	// Bind TCP listener synchronously so we can detect an already-running instance
+	// and guarantee the server is ready before opening the browser tab.
+	ln, err := net.Listen("tcp", *addr)
+	if err != nil {
+		localURL := serverURL(*addr)
+		if isExistingInstanceRunning(localURL) {
+			printInfo("Log Management System is already running at %s", localURL)
+			if !*noOpen {
+				openBrowser(localURL)
+			}
+			return
+		}
+		printError("HTTP server listen failed (%s): %v", *addr, err)
+		os.Exit(1)
+	}
+
 	// Register OS signals for graceful shutdown. The same channel is used by the tray menu.
 	signal.Notify(quitChan, os.Interrupt, syscall.SIGTERM)
 
 	// Start HTTP server in background
 	go func() {
-		if err := httpSrv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		if err := httpSrv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			printError("HTTP server: %v", err)
 			os.Exit(1)
 		}
@@ -291,6 +312,11 @@ func main() {
 
 	// Show ready info before tray starts
 	printReady(*addr)
+
+	// Open the web UI automatically in the user's default browser tab
+	if !*noOpen {
+		openBrowser(serverURL(*addr))
+	}
 
 	// Initialise system tray
 	go func() {
@@ -315,19 +341,29 @@ func main() {
 func onReady() {
 	// Set the tray icon using the embedded .ico file.
 	systray.SetIcon(trayIcon)
-	systray.SetTitle("Log Server")
+	systray.SetTitle("Logbook")
 	systray.SetTooltip("Log Management System")
 
 	openItem := systray.AddMenuItem("Open UI", "Open the web UI in the default browser")
+	copyURLItem := systray.AddMenuItem("Copy Network URL", "Copy the local network URL to clipboard")
+	openDirItem := systray.AddMenuItem("Open Data Folder", "Open the folder containing logs.db and uploads")
+	systray.AddSeparator()
 	quitItem := systray.AddMenuItem("Quit", "Exit the application")
 
 	go func() {
 		for {
 			select {
 			case <-openItem.ClickedCh:
-				// Open the server address in default browser (Windows specific)
-				url := "http://localhost" + serverAddr
-				exec.Command("rundll32", "url.dll,FileProtocolHandler", url).Start()
+				openBrowser(serverURL(serverAddr))
+			case <-copyURLItem.ClickedCh:
+				url := networkURL(serverAddr)
+				if err := copyToClipboard(url); err != nil {
+					printWarn("Clipboard copy failed: %v", err)
+				} else {
+					printInfo("Copied network URL: %s", url)
+				}
+			case <-openDirItem.ClickedCh:
+				openPath(appBaseDir)
 			case <-quitItem.ClickedCh:
 				// Signal shutdown via SIGTERM to trigger graceful shutdown.
 				quitChan <- syscall.SIGTERM
@@ -336,6 +372,99 @@ func onReady() {
 			}
 		}
 	}()
+}
+
+func serverURL(addr string) string {
+	port := extractPort(addr)
+	if port == "" {
+		port = "8080"
+	}
+	return "http://localhost:" + port
+}
+
+func networkURL(addr string) string {
+	port := extractPort(addr)
+	if port == "" {
+		port = "8080"
+	}
+	if ip := pickDefaultIP(getLocalIPs()); ip != "" {
+		return "http://" + ip + ":" + port
+	}
+	return "http://localhost:" + port
+}
+
+func isExistingInstanceRunning(baseURL string) bool {
+	client := &http.Client{Timeout: 1500 * time.Millisecond}
+	resp, err := client.Get(strings.TrimRight(baseURL, "/") + "/healthz")
+	if err != nil {
+		return false
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return false
+	}
+	var payload struct {
+		Status string `json:"status"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&payload); err != nil {
+		return false
+	}
+	return payload.Status == "ok"
+}
+
+func openBrowser(url string) {
+	var cmd *exec.Cmd
+	switch runtime.GOOS {
+	case "windows":
+		cmd = exec.Command("rundll32", "url.dll,FileProtocolHandler", url)
+	case "darwin":
+		cmd = exec.Command("open", url)
+	default:
+		cmd = exec.Command("xdg-open", url)
+	}
+	if err := cmd.Start(); err != nil {
+		printWarn("Could not open browser: %v", err)
+	}
+}
+
+func openPath(path string) {
+	if path == "" {
+		return
+	}
+	var cmd *exec.Cmd
+	switch runtime.GOOS {
+	case "windows":
+		cmd = exec.Command("explorer", path)
+	case "darwin":
+		cmd = exec.Command("open", path)
+	default:
+		cmd = exec.Command("xdg-open", path)
+	}
+	if err := cmd.Start(); err != nil {
+		printWarn("Could not open folder: %v", err)
+	}
+}
+
+func copyToClipboard(text string) error {
+	var cmd *exec.Cmd
+	switch runtime.GOOS {
+	case "windows":
+		cmd = exec.Command("clip")
+	case "darwin":
+		cmd = exec.Command("pbcopy")
+	default:
+		if _, err := exec.LookPath("wl-copy"); err == nil {
+			cmd = exec.Command("wl-copy")
+		} else if _, err := exec.LookPath("xclip"); err == nil {
+			cmd = exec.Command("xclip", "-selection", "clipboard")
+		} else if _, err := exec.LookPath("xsel"); err == nil {
+			cmd = exec.Command("xsel", "--clipboard", "--input")
+		} else {
+			return errors.New("no clipboard utility found (wl-copy, xclip, or xsel)")
+		}
+	}
+	cmd.Stdin = strings.NewReader(text)
+	return cmd.Run()
 }
 
 // onExit is called when the tray exits.
