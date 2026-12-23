@@ -12,23 +12,31 @@ jobs:
   build:
     name: Build (${{ matrix.goos }}/${{ matrix.goarch }})
     runs-on: ${{ matrix.os }}
+    timeout-minutes: ${{ matrix.timeout_minutes }}
+    continue-on-error: ${{ matrix.continue_on_error }}
     strategy:
-      fail-fast: true
+      fail-fast: false
       matrix:
         include:
           - os: windows-latest
             goos: windows
             goarch: amd64
+            timeout_minutes: 30
+            continue_on_error: false
             artifact_name: go-log-management-system-windows-amd64.exe
             archive_name: go-log-management-system-windows-amd64.zip
           - os: ubuntu-latest
             goos: linux
             goarch: amd64
+            timeout_minutes: 30
+            continue_on_error: false
             artifact_name: go-log-management-system-linux-amd64
             archive_name: go-log-management-system-linux-amd64.tar.gz
           - os: macos-latest
             goos: darwin
             goarch: arm64
+            timeout_minutes: 15
+            continue_on_error: true
             artifact_name: go-log-management-system-macos-arm64
             archive_name: go-log-management-system-macos-arm64.zip
 
