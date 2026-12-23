@@ -12,8 +12,7 @@ jobs:
   build:
     name: Build (${{ matrix.goos }}/${{ matrix.goarch }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: ${{ matrix.timeout_minutes }}
-    continue-on-error: ${{ matrix.continue_on_error }}
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -21,24 +20,13 @@ jobs:
           - os: windows-latest
             goos: windows
             goarch: amd64
-            timeout_minutes: 30
-            continue_on_error: false
             artifact_name: go-log-management-system-windows-amd64.exe
             archive_name: go-log-management-system-windows-amd64.zip
           - os: ubuntu-latest
             goos: linux
             goarch: amd64
-            timeout_minutes: 30
-            continue_on_error: false
             artifact_name: go-log-management-system-linux-amd64
             archive_name: go-log-management-system-linux-amd64.tar.gz
-          - os: macos-latest
-            goos: darwin
-            goarch: arm64
-            timeout_minutes: 15
-            continue_on_error: true
-            artifact_name: go-log-management-system-macos-arm64
-            archive_name: go-log-management-system-macos-arm64.zip
 
     steps:
       - name: Checkout repository
@@ -110,12 +98,6 @@ jobs:
         shell: bash
         run: |
           tar -C dist -czf "dist/${{ matrix.archive_name }}" "${{ matrix.artifact_name }}"
-
-      - name: Package macOS archive
-        if: matrix.goos == 'darwin'
-        shell: bash
-        run: |
-          (cd dist && zip -q "${{ matrix.archive_name }}" "${{ matrix.artifact_name }}")
 
       - name: Upload build artifacts
         uses: actions/upload-artifact@v4
