@@ -787,6 +787,33 @@ func (s *Server) handleChangePassword(w http.ResponseWriter, r *http.Request) {
 
 	userID := getUserID(r)
 	db := s.dbFor(r)
+	if rpc, ok := db.(*cloudRPCStore); ok {
+		res, err := rpc.client.ChangePassword(r.Context(), rpc.token, req.CurrentPassword, req.NewPassword)
+		if err != nil {
+			var rpcErr *RPCError
+			if errors.As(err, &rpcErr) && (rpcErr.StatusCode == http.StatusUnauthorized || rpcErr.StatusCode == http.StatusBadRequest || rpcErr.StatusCode == http.StatusForbidden) {
+				writeError(w, http.StatusUnauthorized, rpcErr.Message)
+				return
+			}
+			slog.Error("cloud rpc change password failed", "err", err)
+			writeError(w, http.StatusBadGateway, "failed to update password")
+			return
+		}
+		if strings.TrimSpace(res.Token) != "" {
+			expiresAt := time.Now().UTC().Add(sessionDuration)
+			tokHash := hashToken(res.Token)
+			s.sessMu.Lock()
+			delete(s.sessionCache, hashToken(rpc.token))
+			s.sessionCache[tokHash] = cachedSession{
+				sess: models.Session{UserID: userID, TokenHash: tokHash, ExpiresAt: expiresAt},
+				cachedAt: time.Now().UTC(),
+			}
+			s.sessMu.Unlock()
+			s.setAuthCookies(w, res.Token, "postgres", expiresAt)
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+		return
+	}
 	u, err := db.GetUserByID(r.Context(), userID)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "db error")

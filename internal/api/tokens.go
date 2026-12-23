@@ -38,6 +38,20 @@ func (s *Server) handleCreateToken(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if rpc, ok := s.dbFor(r).(*cloudRPCStore); ok {
+		tok, rawToken, err := rpc.CreateAPITokenRaw(r.Context(), userID, req.Name)
+		if err != nil {
+			slog.Error("create cloud api token", "err", err)
+			writeError(w, http.StatusInternalServerError, "create token failed")
+			return
+		}
+		writeJSON(w, http.StatusCreated, map[string]any{
+			"token":     tok,
+			"raw_token": rawToken,
+		})
+		return
+	}
+
 	rawHex, err := randomHexToken(24)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "token generation failed")

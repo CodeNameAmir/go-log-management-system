@@ -248,20 +248,11 @@ func (s *Server) routes() {
 
 func (s *Server) dbFor(r *http.Request) database.Storer {
 	if c, err := r.Cookie(dbTypeKey); err == nil && c.Value == "postgres" {
-		provider := s.requestCloudProvider(r)
-		s.mu.RLock()
-		var rem database.Storer
-		if provider == CloudProviderArianet {
-			rem = s.dbArianet
-			if rem == nil && s.cloudProvider == CloudProviderArianet {
-				rem = s.dbRemote
-			}
-		} else {
-			rem = s.dbRemote
-		}
-		s.mu.RUnlock()
-		if rem != nil {
+		if rem := s.remoteDBFor(r); rem != nil {
 			return rem
+		}
+		if rpc, ok := s.cloudRPCFor(r); ok {
+			return rpc
 		}
 	}
 	return s.dbLocal
@@ -390,18 +381,71 @@ func (s *Server) handleBootstrap(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	wg.Add(5)
-	go func() { defer wg.Done(); u, e := db.GetUserByID(ctx, userID); user = u; recordErr(e) }()
-	go func() { defer wg.Done(); c, e := db.ListCategories(ctx, userID); cats = c; recordErr(e) }()
-	go func() { defer wg.Done(); t, e := db.ListTags(ctx, userID); tags = t; recordErr(e) }()
-	go func() { defer wg.Done(); st, e := db.StatsWithFilter(ctx, userID, nil); stats = st; recordErr(e) }()
-	go func() {
-		defer wg.Done()
-		l, tot, e := db.ListLogs(ctx, models.Filter{UserID: userID, Limit: 20, Offset: 0})
-		logs, total = l, tot
-		recordErr(e)
-	}()
-	wg.Wait()
+	if rpc, ok := db.(*cloudRPCStore); ok {
+		var ws cloudWorkspaceDTO
+		var u cloudUserDTO
+		wg.Add(2)
+		go func() { defer wg.Done(); usr, e := rpc.client.Me(ctx, rpc.token); u = usr; recordErr(e) }()
+		go func() { defer wg.Done(); w, e := rpc.client.GetWorkspace(ctx, rpc.token, 1, 20); ws = w; recordErr(e) }()
+		wg.Wait()
+		if firstErr == nil {
+			user = models.User{ID: u.ID, Username: u.Username, MustChangePassword: u.MustChangePassword}
+			cats = make([]models.Category, 0, len(ws.Categories))
+			for _, c := range ws.Categories {
+				cats = append(cats, models.Category{
+					ID: c.ID, UserID: userID, Name: c.Name, Color: c.Color,
+					LogCount: c.LogCount, CreatedAt: parseCloudTime(c.CreatedAt),
+				})
+			}
+			tags = make([]models.Tag, 0, len(ws.Tags))
+			for _, t := range ws.Tags {
+				tags = append(tags, models.Tag{
+					ID: t.ID, UserID: userID, Name: t.Name, Color: t.Color,
+					LogCount: t.UsageCount, CreatedAt: parseCloudTime(t.CreatedAt),
+				})
+			}
+			logs = make([]models.Log, 0, len(ws.Logs))
+			for _, d := range ws.Logs {
+				logs = append(logs, convertCloudLog(userID, d))
+			}
+			total = ws.TotalCount
+			stats = models.Stats{
+				TotalLogs:       ws.Stats.TotalLogs,
+				PinnedLogs:      ws.Stats.PinnedLogs,
+				TotalCategories: ws.Stats.TotalCategories,
+				ActiveTags:      ws.Stats.TotalTags,
+				ByCategory:      make([]models.CategoryCount, 0, len(ws.Stats.ByCategory)),
+				ByTag:           make([]models.TagCount, 0, len(ws.Stats.ByTag)),
+				ByDay:           make([]models.DayCount, 0, len(ws.Stats.ByDay)),
+			}
+			for _, c := range ws.Stats.ByCategory {
+				stats.ByCategory = append(stats.ByCategory, models.CategoryCount{
+					CategoryID: c.CategoryID, CategoryName: c.CategoryName, CategoryColor: c.CategoryColor, Count: c.Count,
+				})
+			}
+			for _, t := range ws.Stats.ByTag {
+				stats.ByTag = append(stats.ByTag, models.TagCount{
+					TagID: t.TagID, TagName: t.TagName, TagColor: t.TagColor, Count: t.Count,
+				})
+			}
+			for _, d := range ws.Stats.ByDay {
+				stats.ByDay = append(stats.ByDay, models.DayCount{Day: d.Day, Count: d.Count})
+			}
+		}
+	} else {
+		wg.Add(5)
+		go func() { defer wg.Done(); u, e := db.GetUserByID(ctx, userID); user = u; recordErr(e) }()
+		go func() { defer wg.Done(); c, e := db.ListCategories(ctx, userID); cats = c; recordErr(e) }()
+		go func() { defer wg.Done(); t, e := db.ListTags(ctx, userID); tags = t; recordErr(e) }()
+		go func() { defer wg.Done(); st, e := db.StatsWithFilter(ctx, userID, nil); stats = st; recordErr(e) }()
+		go func() {
+			defer wg.Done()
+			l, tot, e := db.ListLogs(ctx, models.Filter{UserID: userID, Limit: 20, Offset: 0})
+			logs, total = l, tot
+			recordErr(e)
+		}()
+		wg.Wait()
+	}
 
 	if firstErr != nil {
 		slog.Error("bootstrap", "err", firstErr)
