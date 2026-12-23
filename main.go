@@ -35,8 +35,19 @@ var webFS embed.FS
 //go:embed icon.ico
 var trayIcon []byte
 
-// version is injected at build time via -ldflags "-X main.version=...".
-var version = "dev"
+// Build-time variables injected via -ldflags "-X main.<name>=...".
+// Only public client-side configuration may be injected into release binaries;
+// server-side secrets (DATABASE_URL, *_SERVICE_ROLE_KEY, TURNSTILE_SECRET_KEY,
+// RESEND_API_KEY) must stay strictly in runtime environment variables.
+var (
+	version                 = "dev"
+	defaultCloudProvider    = ""
+	defaultSupabaseURL      = ""
+	defaultSupabaseAnonKey  = ""
+	defaultArianetURL       = ""
+	defaultArianetAnonKey   = ""
+	defaultTurnstileSiteKey = ""
+)
 
 // ANSI color codes for terminal output
 const (
@@ -93,7 +104,7 @@ func main() {
 	appBaseDir = baseDir
 	noColor = *noColorFlag
 
-	cloudProvider := api.NormalizeCloudProvider(os.Getenv("CLOUD_PROVIDER"))
+	cloudProvider := api.NormalizeCloudProvider(envOrDefault("CLOUD_PROVIDER", defaultCloudProvider))
 	supabaseDBURL := os.Getenv("DATABASE_URL")
 	arianetDBURL := os.Getenv("ARIANET_DATABASE_URL")
 
@@ -217,14 +228,14 @@ func main() {
 		MaxUpload:              *maxUpload,
 		WebFS:                  web,
 		CloudProvider:          cloudProvider,
-		SupabaseURL:            os.Getenv("SUPABASE_URL"),
-		SupabaseAnonKey:        os.Getenv("SUPABASE_ANON_KEY"),
+		SupabaseURL:            envOrDefault("SUPABASE_URL", defaultSupabaseURL),
+		SupabaseAnonKey:        envOrDefault("SUPABASE_ANON_KEY", defaultSupabaseAnonKey),
 		SupabaseServiceRoleKey: os.Getenv("SUPABASE_SERVICE_ROLE_KEY"),
-		ArianetURL:             os.Getenv("ARIANET_URL"),
-		ArianetAnonKey:         os.Getenv("ARIANET_ANON_KEY"),
+		ArianetURL:             envOrDefault("ARIANET_URL", defaultArianetURL),
+		ArianetAnonKey:         envOrDefault("ARIANET_ANON_KEY", defaultArianetAnonKey),
 		ArianetServiceRoleKey:  os.Getenv("ARIANET_SERVICE_ROLE_KEY"),
 		ArianetDatabaseURL:     arianetDBURL,
-		TurnstileSiteKey:       os.Getenv("TURNSTILE_SITE_KEY"),
+		TurnstileSiteKey:       envOrDefault("TURNSTILE_SITE_KEY", defaultTurnstileSiteKey),
 		TurnstileSecretKey:     os.Getenv("TURNSTILE_SECRET_KEY"),
 		ResendAPIKey:           os.Getenv("RESEND_API_KEY"),
 		ResendFromEmail:        os.Getenv("RESEND_FROM_EMAIL"),
@@ -489,6 +500,13 @@ func resolveBaseDir() string {
 		return wd
 	}
 	return "."
+}
+
+func envOrDefault(key, fallback string) string {
+	if v := strings.TrimSpace(os.Getenv(key)); v != "" {
+		return v
+	}
+	return strings.TrimSpace(fallback)
 }
 
 func resolvePath(baseDir, p string) string {

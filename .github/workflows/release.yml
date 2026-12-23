@@ -61,10 +61,28 @@ jobs:
           CGO_ENABLED: "1"
           GOOS: ${{ matrix.goos }}
           GOARCH: ${{ matrix.goarch }}
+          CLOUD_PROVIDER: ${{ secrets.CLOUD_PROVIDER }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+          ARIANET_URL: ${{ secrets.ARIANET_URL }}
+          ARIANET_ANON_KEY: ${{ secrets.ARIANET_ANON_KEY }}
+          TURNSTILE_SITE_KEY: ${{ secrets.TURNSTILE_SITE_KEY }}
         run: |
           mkdir -p dist
           VERSION="${GITHUB_REF_NAME#v}"
           LDFLAGS="-s -w -X main.version=${VERSION}"
+          add_ldflag() {
+            local sym="$1" val="$2"
+            if [ -n "$val" ]; then
+              LDFLAGS="${LDFLAGS} -X '${sym}=${val}'"
+            fi
+          }
+          add_ldflag "main.defaultCloudProvider" "$CLOUD_PROVIDER"
+          add_ldflag "main.defaultSupabaseURL" "$SUPABASE_URL"
+          add_ldflag "main.defaultSupabaseAnonKey" "$SUPABASE_ANON_KEY"
+          add_ldflag "main.defaultArianetURL" "$ARIANET_URL"
+          add_ldflag "main.defaultArianetAnonKey" "$ARIANET_ANON_KEY"
+          add_ldflag "main.defaultTurnstileSiteKey" "$TURNSTILE_SITE_KEY"
           if [ "${{ matrix.goos }}" = "windows" ]; then
             LDFLAGS="${LDFLAGS} -H=windowsgui"
           fi
