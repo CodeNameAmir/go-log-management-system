@@ -1232,6 +1232,106 @@
       box-shadow: 0 10px 25px rgba(0,0,0,0.3);
     }
 
+    /* Accessibility & Keyboard Navigation */
+    :is(button, a, input, select, textarea, [tabindex="0"]):focus-visible {
+      outline: 2px solid var(--primary);
+      outline-offset: 2px;
+    }
+    .search-box input:focus-visible,
+    .field input:focus-visible,
+    .field select:focus-visible,
+    .field textarea:focus-visible {
+      outline: none;
+      border-color: var(--primary);
+      box-shadow: 0 0 0 2px color-mix(in srgb, var(--primary) 28%, transparent);
+    }
+    tbody tr.active-row,
+    tbody tr.active-row:hover {
+      background: var(--surface-elevated);
+      box-shadow: inset 3px 0 0 var(--primary);
+    }
+    html[dir="rtl"] tbody tr.active-row,
+    html[dir="rtl"] tbody tr.active-row:hover {
+      box-shadow: inset -3px 0 0 var(--primary);
+    }
+    .m-card.active-row {
+      border-color: var(--primary);
+      box-shadow: 0 0 0 1px var(--primary);
+    }
+    kbd {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      min-width: 22px;
+      height: 22px;
+      padding: 0 6px;
+      border-radius: 5px;
+      border: 1px solid var(--border-strong);
+      background: var(--surface-2);
+      color: var(--text);
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 11px;
+      font-weight: 600;
+      line-height: 1;
+      white-space: nowrap;
+      box-shadow: 0 1px 0 var(--border);
+    }
+    .kbd-hint {
+      margin-inline-start: auto;
+      min-width: 18px;
+      height: 18px;
+      padding: 0 5px;
+      font-size: 10px;
+      color: var(--text-dim);
+    }
+    .shortcuts-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 16px;
+    }
+    .shortcut-group {
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 12px 14px;
+    }
+    .shortcut-group.full { grid-column: 1 / -1; }
+    .shortcut-group h3 {
+      font-size: 0.78rem;
+      font-weight: 700;
+      color: var(--text-muted);
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      margin-bottom: 10px;
+    }
+    .shortcut-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 6px 0;
+      border-bottom: 1px solid var(--border);
+      font-size: 0.82rem;
+      color: var(--text);
+    }
+    .shortcut-row:last-child { border-bottom: none; padding-bottom: 0; }
+    .shortcut-keys {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      flex-shrink: 0;
+      direction: ltr;
+    }
+    .shortcut-note {
+      margin-top: 12px;
+      font-size: 0.76rem;
+      color: var(--text-dim);
+      line-height: 1.5;
+    }
+    @media (max-width: 640px) {
+      .shortcuts-grid { grid-template-columns: 1fr; }
+    }
+
     @media (max-width: 960px) {
       .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
       .charts-grid { grid-template-columns: 1fr; }
@@ -1377,6 +1477,10 @@
           </button>
           <div class="dropdown-menu" id="userMenu">
             <button class="dd-item" onclick="openSettingsModal(); closeMenus()" data-i18n="settings">Settings</button>
+            <button class="dd-item" onclick="openShortcutsModal(); closeMenus()">
+              <span data-i18n="keyboardShortcuts">Keyboard Shortcuts</span>
+              <kbd class="kbd-hint">?</kbd>
+            </button>
             <div class="dd-sep"></div>
             <button class="dd-item danger" onclick="logout()" data-i18n="signOut">Sign Out</button>
           </div>
@@ -1845,16 +1949,31 @@
   </div>
 
   <!-- In-app Confirm Modal -->
-  <div class="modal-backdrop" id="confirmModal" style="z-index:120">
+  <div class="modal-backdrop" id="confirmModal" style="z-index:120" role="dialog" aria-modal="true" aria-labelledby="confirmTitle">
     <div class="modal" style="max-width:400px">
       <div class="modal-head">
         <h2 id="confirmTitle">Confirm</h2>
-        <button class="icon-btn" onclick="resolveConfirm(false)">&times;</button>
+        <button class="icon-btn" onclick="resolveConfirm(false)" aria-label="Close">&times;</button>
       </div>
       <p id="confirmMessage" style="font-size:0.88rem;color:var(--text-muted);line-height:1.55"></p>
       <div class="modal-foot">
-        <button class="btn" onclick="resolveConfirm(false)">Cancel</button>
+        <button class="btn" id="confirmCancelBtn" onclick="resolveConfirm(false)">Cancel</button>
         <button class="btn btn-danger" id="confirmOkBtn" onclick="resolveConfirm(true)">Delete</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Keyboard Shortcuts Help Modal -->
+  <div class="modal-backdrop" id="shortcutsModal" role="dialog" aria-modal="true" aria-labelledby="shortcutsTitle">
+    <div class="modal" style="max-width:640px">
+      <div class="modal-head">
+        <h2 id="shortcutsTitle" data-i18n="keyboardShortcuts">Keyboard Shortcuts</h2>
+        <button class="icon-btn" id="shortcutsCloseBtn" onclick="closeModal('shortcutsModal')" aria-label="Close">&times;</button>
+      </div>
+      <div class="shortcuts-grid" id="shortcutsGrid"></div>
+      <div class="shortcut-note" id="shortcutsNote"></div>
+      <div class="modal-foot">
+        <button class="btn btn-primary" onclick="closeModal('shortcutsModal')" data-i18n="close">Close</button>
       </div>
     </div>
   </div>
@@ -1883,6 +2002,7 @@
       apiOnline: typeof navigator !== 'undefined' ? navigator.onLine : true,
       taxMode: 'category', // category | tag
       taxEditId: null,
+      activeLogIndex: -1,
       chart: null
     };
 
@@ -1902,9 +2022,10 @@
         exportJson: 'Export JSON', exportCsv: 'Export CSV', delete: 'Delete', viewDetails: 'View Details',
         copy: 'Copy', edit: 'Edit', uncategorized: 'Uncategorized', created: 'Created', status: 'Status',
         pinnedToTop: 'Pinned to top', standard: 'Standard', none: 'None', prev: 'Prev', next: 'Next',
-        searchPlaceholder: 'Search logs, categories, or #tags... (/)',
+        searchPlaceholder: 'Search logs, categories, or #tags... (/ or Ctrl+K)',
         suggestedTags: 'Suggested:', matchingTags: 'Matches:', showLess: 'Show less', moreCount: 'more',
-        attachments: 'Attachments', download: 'Download', close: 'Close'
+        attachments: 'Attachments', download: 'Download', close: 'Close',
+        keyboardShortcuts: 'Keyboard Shortcuts'
       },
       fa: {
         brand: 'دفترچه لاگ', workspace: 'فضای کاری', allLogs: 'همه لاگ‌ها', pinned: 'پین‌شده‌ها', statistics: 'آمار',
@@ -1917,9 +2038,10 @@
         exportJson: 'خروجی JSON', exportCsv: 'خروجی CSV', delete: 'حذف', viewDetails: 'مشاهده جزئیات',
         copy: 'کپی', edit: 'ویرایش', uncategorized: 'بدون دسته‌بندی', created: 'تاریخ ایجاد', status: 'وضعیت',
         pinnedToTop: 'پین‌شده در بالا', standard: 'عادی', none: 'ندارد', prev: 'قبلی', next: 'بعدی',
-        searchPlaceholder: 'جستجوی لاگ، دسته‌بندی یا #تگ... (/)',
+        searchPlaceholder: 'جستجوی لاگ، دسته‌بندی یا #تگ... (/ یا Ctrl+K)',
         suggestedTags: 'پیشنهادی:', matchingTags: 'مشابه:', showLess: 'کمتر', moreCount: 'بیشتر',
-        attachments: 'فایل‌های پیوست', download: 'دانلود', close: 'بستن'
+        attachments: 'فایل‌های پیوست', download: 'دانلود', close: 'بستن',
+        keyboardShortcuts: 'میان‌برهای کیبورد'
       }
     };
     const TOAST_FA = {
@@ -2631,14 +2753,16 @@
       const empty = document.getElementById('emptyState');
 
       if (!state.logs.length) {
+        state.activeLogIndex = -1;
         tbody.innerHTML = '';
         mobile.innerHTML = '';
         empty.classList.add('show');
         return;
       }
+      if (state.activeLogIndex >= state.logs.length) state.activeLogIndex = state.logs.length - 1;
       empty.classList.remove('show');
 
-      tbody.innerHTML = state.logs.map(l => {
+      tbody.innerHTML = state.logs.map((l, idx) => {
         const catHtml = l.category_name
           ? `<span class="cat-pill"><span class="dot" style="background:${safeHexColor(l.category_color)}"></span>${esc(l.category_name)}</span>`
           : `<span style="color:var(--text-dim)">—</span>`;
@@ -2646,8 +2770,9 @@
           ? l.tags.map(t => `<span class="tag-chip-inline" data-action="filter-tag" data-id="${esc(t.id)}"><span style="color:${safeHexColor(t.color)}">#</span>${esc(t.name)}</span>`).join('')
           : `<span style="color:var(--text-dim)">—</span>`;
         const attHtml = renderCardAttachmentsHtml(l);
+        const rowCls = [l.pinned ? 'pinned-row' : '', idx === state.activeLogIndex ? 'active-row' : ''].filter(Boolean).join(' ');
         return `
-          <tr class="${l.pinned ? 'pinned-row' : ''}">
+          <tr class="${rowCls}" data-row-idx="${idx}" data-log-id="${esc(l.id)}">
             <td><input type="checkbox" ${state.selected.has(l.id) ? 'checked' : ''} data-action="toggle-select" data-id="${esc(l.id)}"></td>
             <td>
               <button class="pin-btn ${l.pinned ? 'pinned' : ''}" data-action="toggle-pin" data-id="${esc(l.id)}" title="${l.pinned ? 'Unpin' : 'Pin'}">
@@ -2673,7 +2798,7 @@
         `;
       }).join('');
 
-      mobile.innerHTML = state.logs.map(l => {
+      mobile.innerHTML = state.logs.map((l, idx) => {
         const catHtml = l.category_name
           ? `<span class="cat-pill"><span class="dot" style="background:${safeHexColor(l.category_color)}"></span>${esc(l.category_name)}</span>`
           : `<span style="color:var(--text-dim)">Uncategorized</span>`;
@@ -2681,8 +2806,9 @@
           `<span class="tag-chip-inline" data-action="filter-tag" data-id="${esc(t.id)}"><span style="color:${safeHexColor(t.color)}">#</span>${esc(t.name)}</span>`
         ).join('');
         const attHtml = renderCardAttachmentsHtml(l) || '<span></span>';
+        const cardCls = ['m-card', l.pinned ? 'pinned-row' : '', idx === state.activeLogIndex ? 'active-row' : ''].filter(Boolean).join(' ');
         return `
-          <div class="m-card ${l.pinned ? 'pinned-row' : ''}">
+          <div class="${cardCls}" data-row-idx="${idx}" data-log-id="${esc(l.id)}">
             <div class="m-card-head">
               <div class="m-card-meta">
                 <input type="checkbox" ${state.selected.has(l.id) ? 'checked' : ''} data-action="toggle-select" data-id="${esc(l.id)}">
@@ -3229,8 +3355,10 @@
       );
     }
     function openDetail(id) {
-      const l = state.logs.find(x => x.id === id);
+      const idx = state.logs.findIndex(x => x.id === id);
+      const l = idx >= 0 ? state.logs[idx] : null;
       if (!l) return;
+      setActiveRow(idx, false);
       state.detailLog = l;
       const cat = l.category_name
         ? `<span class="cat-pill"><span class="dot" style="background:${safeHexColor(l.category_color)}"></span>${esc(l.category_name)}</span>`
@@ -3669,9 +3797,227 @@
       }
     }
 
-    /* Helpers */
-    function openModal(id) { document.getElementById(id).classList.add('open'); }
-    function closeModal(id) { document.getElementById(id).classList.remove('open'); }
+    /* Keyboard Navigation & Modal Focus Helpers */
+    const openModalStack = [];
+    const modalPrevFocus = new Map();
+    const MODAL_PRIMARY_FOCUS = {
+      logModal: '#logMessage',
+      taxModal: '#taxName',
+      importModal: '#importFormat',
+      settingsModal: '#tabGenBtn',
+      confirmModal: '#confirmCancelBtn',
+      detailModal: '#detailModal .btn-primary',
+      attachmentsModal: '#attachmentsModal .modal-foot .btn',
+      shortcutsModal: '#shortcutsCloseBtn'
+    };
+
+    function getTopOpenModal() {
+      for (let i = openModalStack.length - 1; i >= 0; i--) {
+        const el = document.getElementById(openModalStack[i]);
+        if (el && el.classList.contains('open')) return el;
+      }
+      const open = Array.from(document.querySelectorAll('.modal-backdrop.open'));
+      if (!open.length) return null;
+      open.sort((a, b) => (parseInt(getComputedStyle(b).zIndex, 10) || 100) - (parseInt(getComputedStyle(a).zIndex, 10) || 100));
+      return open[0];
+    }
+
+    function getFocusableElements(container) {
+      if (!container) return [];
+      const selector = 'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+      return Array.from(container.querySelectorAll(selector)).filter(el => {
+        if (el.offsetParent === null && getComputedStyle(el).position !== 'fixed') return false;
+        const cs = getComputedStyle(el);
+        return cs.visibility !== 'hidden' && cs.display !== 'none';
+      });
+    }
+
+    function focusModalPrimary(id) {
+      const backdrop = document.getElementById(id);
+      if (!backdrop || !backdrop.classList.contains('open')) return;
+      const sel = MODAL_PRIMARY_FOCUS[id];
+      let target = sel ? backdrop.querySelector(sel) : null;
+      if (target && (target.disabled || target.offsetParent === null)) target = null;
+      if (!target) {
+        const focusables = getFocusableElements(backdrop);
+        target = focusables[0] || null;
+      }
+      if (target) {
+        try { target.focus({ preventScroll: true }); } catch { target.focus(); }
+      }
+    }
+
+    function openModal(id) {
+      const el = document.getElementById(id);
+      if (!el) return;
+      if (!el.classList.contains('open')) {
+        const active = document.activeElement;
+        if (active && active !== document.body && !el.contains(active)) {
+          modalPrevFocus.set(id, active);
+        }
+        el.classList.add('open');
+        const idx = openModalStack.indexOf(id);
+        if (idx >= 0) openModalStack.splice(idx, 1);
+        openModalStack.push(id);
+      }
+      requestAnimationFrame(() => focusModalPrimary(id));
+    }
+
+    function closeModal(id) {
+      const el = document.getElementById(id);
+      if (!el) return;
+      const wasOpen = el.classList.contains('open');
+      el.classList.remove('open');
+      const idx = openModalStack.indexOf(id);
+      if (idx >= 0) openModalStack.splice(idx, 1);
+
+      if (id === 'confirmModal' && confirmResolver) {
+        const fn = confirmResolver;
+        confirmResolver = null;
+        fn(false);
+      }
+
+      if (wasOpen) {
+        const prev = modalPrevFocus.get(id);
+        modalPrevFocus.delete(id);
+        const top = getTopOpenModal();
+        if (prev && prev.isConnected && (!top || top.contains(prev))) {
+          requestAnimationFrame(() => {
+            try { prev.focus({ preventScroll: true }); } catch {}
+          });
+        } else if (top) {
+          requestAnimationFrame(() => focusModalPrimary(top.id));
+        }
+      }
+    }
+
+    function getActiveLog() {
+      if (state.activeLogIndex < 0 || state.activeLogIndex >= state.logs.length) return null;
+      return state.logs[state.activeLogIndex];
+    }
+
+    function setActiveRow(idx, scroll = true) {
+      if (!state.logs.length) {
+        state.activeLogIndex = -1;
+        return;
+      }
+      const clamped = Math.max(0, Math.min(state.logs.length - 1, idx));
+      state.activeLogIndex = clamped;
+      document.querySelectorAll('#logsTbody tr.active-row, #mobileCards .m-card.active-row').forEach(el => {
+        el.classList.remove('active-row');
+      });
+      const row = document.querySelector(`#logsTbody tr[data-row-idx="${clamped}"]`);
+      const card = document.querySelector(`#mobileCards .m-card[data-row-idx="${clamped}"]`);
+      if (row) row.classList.add('active-row');
+      if (card) card.classList.add('active-row');
+      if (scroll) {
+        const target = (row && row.offsetParent !== null) ? row : (card && card.offsetParent !== null ? card : null);
+        if (target && typeof target.scrollIntoView === 'function') {
+          target.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+        }
+      }
+    }
+
+    function renderShortcutsHelp() {
+      const isFa = lang === 'fa';
+      const groups = isFa ? [
+        {
+          title: 'ناوبری و جستجو',
+          items: [
+            ['رفتن به کادر جستجو', ['/', 'Ctrl+K']],
+            ['حرکت به ردیف بعدی', ['J', '↓']],
+            ['حرکت به ردیف قبلی', ['K', '↑']],
+            ['صفحه قبل / صفحه بعد', ['[', ']']],
+            ['تغییر بین بخش لاگ‌ها و آمار', ['1', '2']]
+          ]
+        },
+        {
+          title: 'لاگ فعال (در جدول و مودال جزئیات)',
+          items: [
+            ['باز کردن جزئیات لاگ', ['Enter']],
+            ['ویرایش لاگ', ['E']],
+            ['پین یا برداشتن پین', ['P']],
+            ['انتخاب یا لغو انتخاب لاگ (در جدول)', ['X']],
+            ['کپی متن لاگ', ['C']],
+            ['حذف لاگ (با پنجره تأیید)', ['Delete']]
+          ]
+        },
+        {
+          title: 'فضای کاری و مودال‌ها',
+          full: true,
+          items: [
+            ['ثبت لاگ جدید', ['N']],
+            ['ذخیره لاگ در فرم ویرایش', ['Ctrl+Enter']],
+            ['روشن/خاموش کردن فیلتر پین‌شده‌ها', ['F']],
+            ['بروزرسانی لاگ‌ها', ['R']],
+            ['جابه‌جایی بین کنترل‌ها (قفل‌شده داخل مودال باز)', ['Tab', 'Shift+Tab']],
+            ['بستن مودال، پاک‌کردن جستجو یا لغو انتخاب', ['Esc']],
+            ['باز کردن راهنمای میان‌برها', ['?']]
+          ]
+        }
+      ] : [
+        {
+          title: 'Navigation & Search',
+          items: [
+            ['Jump to search box', ['/', 'Ctrl+K']],
+            ['Move to next row', ['J', '↓']],
+            ['Move to previous row', ['K', '↑']],
+            ['Previous / next page', ['[', ']']],
+            ['Switch between Logs and Statistics', ['1', '2']]
+          ]
+        },
+        {
+          title: 'Active Log (Table & Detail Modal)',
+          items: [
+            ['Open log details', ['Enter']],
+            ['Edit log', ['E']],
+            ['Pin or unpin log', ['P']],
+            ['Toggle row selection (table)', ['X']],
+            ['Copy log text', ['C']],
+            ['Delete log (with confirmation)', ['Delete']]
+          ]
+        },
+        {
+          title: 'Workspace & Modals',
+          full: true,
+          items: [
+            ['Create new log', ['N']],
+            ['Save log in editor form', ['Ctrl+Enter']],
+            ['Toggle pinned filter', ['F']],
+            ['Refresh logs', ['R']],
+            ['Move between controls (trapped in open modal)', ['Tab', 'Shift+Tab']],
+            ['Close modal, clear search, or clear selection', ['Esc']],
+            ['Open shortcuts guide', ['?']]
+          ]
+        }
+      ];
+      const grid = document.getElementById('shortcutsGrid');
+      if (grid) {
+        grid.innerHTML = groups.map(g => `
+          <div class="shortcut-group ${g.full ? 'full' : ''}">
+            <h3>${esc(g.title)}</h3>
+            ${g.items.map(([label, keys]) => `
+              <div class="shortcut-row">
+                <span>${esc(label)}</span>
+                <span class="shortcut-keys">${keys.map(k => `<kbd>${esc(k)}</kbd>`).join('')}</span>
+              </div>
+            `).join('')}
+          </div>
+        `).join('');
+      }
+      const note = document.getElementById('shortcutsNote');
+      if (note) {
+        note.textContent = isFa
+          ? 'تمام میان‌برها بر اساس موقعیت فیزیکی کلیدها (e.code) عمل می‌کنند و با کیبورد فارسی و انگلیسی سازگار هستند.'
+          : 'All shortcuts match physical key positions (e.code) and work seamlessly with both English and Persian keyboard layouts.';
+      }
+    }
+
+    function openShortcutsModal() {
+      renderShortcutsHelp();
+      openModal('shortcutsModal');
+    }
+
     function toggleMenu(id) {
       const el = document.getElementById(id);
       const wasOpen = el.classList.contains('open');
@@ -3692,24 +4038,182 @@
     });
     document.querySelectorAll('.modal-backdrop').forEach(backdrop => {
       backdrop.addEventListener('click', (e) => {
-        if (e.target === backdrop) backdrop.classList.remove('open');
+        if (e.target === backdrop) closeModal(backdrop.id);
       });
     });
+
     document.addEventListener('keydown', (e) => {
-      const inInput = ['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement.tagName);
-      const anyModalOpen = !!document.querySelector('.modal-backdrop.open');
-      if (e.key === '/' && !inInput && !anyModalOpen) {
-        e.preventDefault();
-        document.getElementById('searchInput').focus();
-      } else if ((e.key === 'n' || e.key === 'N') && !inInput && !anyModalOpen && !e.ctrlKey && !e.metaKey && !e.altKey) {
-        e.preventDefault();
-        openLogModal();
-      } else if ((e.ctrlKey || e.metaKey) && e.key === 'Enter' && document.getElementById('logModal')?.classList.contains('open')) {
+      const activeEl = document.activeElement;
+      const tag = activeEl ? activeEl.tagName : '';
+      const inInput = ['INPUT', 'TEXTAREA', 'SELECT'].includes(tag) || !!activeEl?.isContentEditable;
+      const hasMod = e.ctrlKey || e.metaKey;
+      const code = e.code || '';
+      const topModal = getTopOpenModal();
+      const searchInput = document.getElementById('searchInput');
+
+      // Tab focus trap inside open modal
+      if (code === 'Tab' && topModal) {
+        const focusables = getFocusableElements(topModal);
+        if (!focusables.length) {
+          e.preventDefault();
+          return;
+        }
+        const first = focusables[0];
+        const last = focusables[focusables.length - 1];
+        if (e.shiftKey) {
+          if (activeEl === first || !topModal.contains(activeEl)) {
+            e.preventDefault();
+            last.focus();
+          }
+        } else {
+          if (activeEl === last || !topModal.contains(activeEl)) {
+            e.preventDefault();
+            first.focus();
+          }
+        }
+        return;
+      }
+
+      // Ctrl/Cmd+Enter quick save inside Log Modal
+      if (hasMod && code === 'Enter' && topModal && topModal.id === 'logModal') {
         e.preventDefault();
         saveLog();
-      } else if (e.key === 'Escape') {
-        closeMenus();
-        document.querySelectorAll('.modal-backdrop.open').forEach(m => m.classList.remove('open'));
+        return;
+      }
+
+      // Ctrl/Cmd+K focuses search (also switches out of stats view)
+      if (hasMod && !e.altKey && code === 'KeyK') {
+        if (!topModal) {
+          e.preventDefault();
+          closeMenus();
+          if (state.view === 'stats') setView('all');
+          if (searchInput) {
+            searchInput.focus();
+            searchInput.select();
+          }
+        }
+        return;
+      }
+
+      // Escape: clear & blur search, close top modal, close menus, or close mobile sidebar
+      if (code === 'Escape' || e.key === 'Escape') {
+        if (topModal) {
+          e.preventDefault();
+          closeModal(topModal.id);
+          return;
+        }
+        if (activeEl === searchInput) {
+          e.preventDefault();
+          if (searchInput.value) {
+            searchInput.value = '';
+            clearTimeout(searchTimer);
+            state.page = 1;
+            loadLogs();
+          }
+          searchInput.blur();
+          return;
+        }
+        if (document.querySelector('.dropdown-menu.open, .bulk-popover.open')) {
+          e.preventDefault();
+          closeMenus();
+          return;
+        }
+        const sb = document.getElementById('sidebar');
+        if (sb && sb.classList.contains('mobile-open')) {
+          closeMobileSidebar();
+          return;
+        }
+        if (state.selected.size > 0) {
+          e.preventDefault();
+          clearSelection();
+        }
+        return;
+      }
+
+      // Detail modal quick actions: E, P, C, Delete
+      if (topModal && topModal.id === 'detailModal' && !inInput && !hasMod && !e.altKey) {
+        if (code === 'KeyE') { e.preventDefault(); editFromDetail(); return; }
+        if (code === 'KeyP') { e.preventDefault(); togglePinFromDetail(); return; }
+        if (code === 'KeyC') { e.preventDefault(); copyDetailMsg(); return; }
+        if (code === 'Delete') { e.preventDefault(); deleteFromDetail(); return; }
+        return;
+      }
+
+      // Ignore workspace shortcuts while typing or inside any open modal
+      if (inInput || topModal || hasMod || e.altKey) return;
+
+      // Help modal: ? (works on both EN and FA layouts)
+      if (e.key === '?' || e.key === '؟' || (code === 'Slash' && e.shiftKey)) {
+        e.preventDefault();
+        openShortcutsModal();
+        return;
+      }
+
+      // Focus search: /
+      if (code === 'Slash' && !e.shiftKey) {
+        e.preventDefault();
+        if (state.view === 'stats') setView('all');
+        if (searchInput) searchInput.focus();
+        return;
+      }
+
+      // Workspace shortcuts (N, F, 1, 2, [, ], R)
+      if (code === 'KeyN') { e.preventDefault(); openLogModal(); return; }
+      if (code === 'KeyF') {
+        e.preventDefault();
+        if (state.view === 'stats') setView('all');
+        togglePinnedFilter();
+        return;
+      }
+      if (code === 'Digit1') { e.preventDefault(); setView('all'); return; }
+      if (code === 'Digit2') { e.preventDefault(); setView('stats'); return; }
+      if (code === 'KeyR') { e.preventDefault(); manualRefresh(); return; }
+      if (code === 'BracketLeft' && state.view !== 'stats') {
+        if (state.page > 1) { e.preventDefault(); goPage(state.page - 1); }
+        return;
+      }
+      if (code === 'BracketRight' && state.view !== 'stats') {
+        const pages = Math.max(1, Math.ceil(state.total / state.perPage));
+        if (state.page < pages) { e.preventDefault(); goPage(state.page + 1); }
+        return;
+      }
+
+      // Table navigation & row quick actions
+      if (state.view === 'stats' || !state.logs.length) return;
+      if (code === 'KeyJ' || code === 'ArrowDown') {
+        e.preventDefault();
+        setActiveRow(state.activeLogIndex < 0 ? 0 : state.activeLogIndex + 1, true);
+        return;
+      }
+      if (code === 'KeyK' || code === 'ArrowUp') {
+        e.preventDefault();
+        setActiveRow(state.activeLogIndex < 0 ? 0 : state.activeLogIndex - 1, true);
+        return;
+      }
+
+      const activeLog = getActiveLog();
+      if (!activeLog) return;
+
+      if (code === 'Enter') {
+        if (['BUTTON', 'A'].includes(tag)) return;
+        e.preventDefault();
+        openDetail(activeLog.id);
+      } else if (code === 'KeyE') {
+        e.preventDefault();
+        openLogModal(activeLog.id);
+      } else if (code === 'KeyP') {
+        e.preventDefault();
+        togglePin(activeLog.id);
+      } else if (code === 'KeyX') {
+        e.preventDefault();
+        toggleSelect(activeLog.id, !state.selected.has(activeLog.id));
+        renderLogs();
+      } else if (code === 'KeyC') {
+        e.preventDefault();
+        copyLogMessage(activeLog.id);
+      } else if (code === 'Delete') {
+        e.preventDefault();
+        deleteLog(activeLog.id);
       }
     });
 
