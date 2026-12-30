@@ -63,10 +63,12 @@ const (
 var knownRPCCodes = []string{
 	"EMAIL_NOT_VERIFIED",
 	"INVALID_USERNAME",
+	"USERNAME_RESERVED",
 	"INVALID_EMAIL",
 	"INVALID_PASSWORD",
 	"EMAIL_TAKEN",
 	"EMAIL_PENDING_VERIFICATION",
+	"EMAIL_DELIVERY_FAILED",
 	"USERNAME_TAKEN",
 	"RATE_LIMITED",
 	"OTP_COOLDOWN",
@@ -74,6 +76,10 @@ var knownRPCCodes = []string{
 	"OTP_EXPIRED",
 	"OTP_LOCKED",
 	"INVALID_CREDENTIALS",
+	"PASSWORD_RESET",
+	"PASSWORD_ALREADY_SET",
+	"CAPTCHA_FAILED",
+	"UNAUTHORIZED",
 }
 
 const (
@@ -131,8 +137,17 @@ type LoginRPCResult struct {
 	User  struct {
 		ID                 string `json:"id"`
 		Username           string `json:"username"`
+		Email              string `json:"email"`
 		MustChangePassword bool   `json:"must_change_password"`
+		HasPassword        *bool  `json:"has_password"`
 	} `json:"user"`
+}
+
+// ResetPasswordResult is the JSON payload returned by lb_reset_password.
+type ResetPasswordResult struct {
+	OK      bool   `json:"ok"`
+	Code    string `json:"code"`
+	Message string `json:"message"`
 }
 
 // IssueOTPResult is the JSON payload returned by lb_issue_email_otp.
@@ -387,6 +402,38 @@ func (c *SupabaseClient) VerifyEmail(ctx context.Context, email, code string) (V
 	return res, err
 }
 
+// RequestPasswordResetOTP issues a password reset OTP via service_role-only lb_service_request_password_reset.
+func (c *SupabaseClient) RequestPasswordResetOTP(ctx context.Context, email, codeHash string, ttlMinutes int) (IssueOTPResult, error) {
+	if ttlMinutes <= 0 {
+		ttlMinutes = defaultOTPTTLMinutes
+	}
+	var res IssueOTPResult
+	err := c.callRPC(ctx, "lb_service_request_password_reset", c.serviceRoleKey, map[string]any{
+		"p_email":       strings.ToLower(strings.TrimSpace(email)),
+		"p_code_hash":   codeHash,
+		"p_ttl_minutes": ttlMinutes,
+	}, &res)
+	return res, err
+}
+
+// ClearResetCooldown clears the password reset OTP cooldown via service_role-only lb_service_clear_reset_cooldown.
+func (c *SupabaseClient) ClearResetCooldown(ctx context.Context, email string) error {
+	return c.callRPC(ctx, "lb_service_clear_reset_cooldown", c.serviceRoleKey, map[string]any{
+		"p_email": strings.ToLower(strings.TrimSpace(email)),
+	}, nil)
+}
+
+// ResetPassword verifies a reset OTP and sets a new password via lb_reset_password.
+func (c *SupabaseClient) ResetPassword(ctx context.Context, email, code, newPassword string) (ResetPasswordResult, error) {
+	var res ResetPasswordResult
+	err := c.callRPC(ctx, "lb_reset_password", c.publicKey(), map[string]any{
+		"p_email":        strings.ToLower(strings.TrimSpace(email)),
+		"p_code":         strings.TrimSpace(code),
+		"p_new_password": newPassword,
+	}, &res)
+	return res, err
+}
+
 // TurnstileClient verifies Cloudflare Turnstile CAPTCHA tokens server-side.
 type TurnstileClient struct {
 	secretKey  string
@@ -517,6 +564,71 @@ func (c *ResendClient) SendOTPEmail(ctx context.Context, toEmail, username, code
 		"from":    c.fromEmail,
 		"to":      []string{toEmail},
 		"subject": "Your Logbook verification code",
+		"text":    textBody,
+		"html":    htmlBody,
+	}
+	bodyBytes, err := json.Marshal(payload)
+	if err != nil {
+		return fmt.Errorf("marshal resend payload: %w", err)
+	}
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.apiURL, bytes.NewReader(bodyBytes))
+	if err != nil {
+		return fmt.Errorf("create resend request: %w", err)
+	}
+	req.Header.Set("Authorization", "Bearer "+c.apiKey)
+	req.Header.Set("Content-Type", "application/json")
+
+	resp, err := c.httpClient.Do(req)
+	if err != nil {
+		return fmt.Errorf("resend send email: %w", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		respBody, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		return fmt.Errorf("resend API returned status %d: %s", resp.StatusCode, strings.TrimSpace(string(respBody)))
+	}
+	return nil
+}
+
+// SendPasswordResetOTPEmail sends a 6-digit password reset OTP email using Resend.
+func (c *ResendClient) SendPasswordResetOTPEmail(ctx context.Context, toEmail, username, code string, ttlMinutes int) error {
+	if !c.Enabled() {
+		return errors.New("resend email client is not configured")
+	}
+	if ttlMinutes <= 0 {
+		ttlMinutes = defaultOTPTTLMinutes
+	}
+
+	greeting := "Hello,"
+	if strings.TrimSpace(username) != "" {
+		greeting = fmt.Sprintf("Hello %s,", username)
+	}
+
+	textBody := fmt.Sprintf(
+		"%s\n\nYour Logbook password reset code is: %s\n\nThis code expires in %d minutes.\nIf you did not request a password reset, you can safely ignore this email.\n",
+		greeting, code, ttlMinutes,
+	)
+	htmlBody := fmt.Sprintf(
+		`<div style="font-family:sans-serif;max-width:480px;margin:0 auto;padding:24px;color:#111827;">`+
+			`<h2 style="margin:0 0 12px;">Reset your Logbook password</h2>`+
+			`<p style="margin:0 0 16px;">%s</p>`+
+			`<p style="margin:0 0 12px;">Enter this 6-digit code to reset your password:</p>`+
+			`<div style="font-size:28px;font-weight:700;letter-spacing:6px;padding:14px 18px;background:#f3f4f6;border-radius:8px;text-align:center;margin:16px 0;">%s</div>`+
+			`<p style="margin:0;color:#6b7280;font-size:13px;">This code expires in %d minutes. If you did not request this, you can safely ignore this email.</p>`+
+			`</div>`,
+		greeting, code, ttlMinutes,
+	)
+
+	return c.sendEmail(ctx, toEmail, "Your Logbook password reset code", textBody, htmlBody)
+}
+
+func (c *ResendClient) sendEmail(ctx context.Context, toEmail, subject, textBody, htmlBody string) error {
+	payload := map[string]any{
+		"from":    c.fromEmail,
+		"to":      []string{toEmail},
+		"subject": subject,
 		"text":    textBody,
 		"html":    htmlBody,
 	}

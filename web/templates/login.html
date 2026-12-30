@@ -444,7 +444,10 @@
         </div>
 
         <div class="field">
-          <label for="password" data-i18n="password">Password</label>
+          <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px">
+            <label for="password" data-i18n="password" style="margin-bottom:0">Password</label>
+            <button type="button" id="forgotPassLink" onclick="enterForgotMode()" style="display:none;background:none;border:none;color:var(--primary);font-size:0.78rem;font-weight:500;cursor:pointer;font-family:inherit;padding:0" data-i18n="forgotPasswordLink">Forgot password?</button>
+          </div>
           <div class="input-wrap">
             <input type="password" id="password" name="password" class="has-icon" required autocomplete="current-password">
             <button type="button" class="eye-btn" id="eyeBtn" onclick="togglePassword()" aria-label="Toggle password">
@@ -501,6 +504,67 @@
 
         <div style="display:flex;align-items:center;justify-content:space-between;margin-top:12px;font-size:0.8rem">
           <button type="button" id="resendOtpBtn" onclick="handleResendOTP()" style="background:none;border:none;color:var(--primary);font-weight:600;cursor:pointer;font-family:inherit" data-i18n="resendCode">Resend verification code</button>
+          <button type="button" onclick="exitVerifyMode()" style="background:none;border:none;color:var(--text-muted);cursor:pointer;font-family:inherit" data-i18n="backToSignin">Back to Sign In</button>
+        </div>
+      </form>
+
+      <form id="forgotForm" style="display:none" autocomplete="off">
+        <div class="field">
+          <label for="forgotEmail" data-i18n="email">Email</label>
+          <div class="input-wrap">
+            <input type="email" id="forgotEmail" name="forgotEmail" required autocomplete="email" placeholder="you@example.com">
+          </div>
+        </div>
+
+        <div class="field" id="forgotTurnstileWrap" style="display:none">
+          <div id="forgotTurnstile"></div>
+        </div>
+
+        <button type="submit" class="submit-btn" id="forgotSubmitBtn">
+          <span id="forgotSubmitLabel" data-i18n="sendResetCode">Send reset code</span>
+        </button>
+
+        <div style="display:flex;align-items:center;justify-content:space-between;margin-top:12px;font-size:0.8rem">
+          <button type="button" onclick="enterResetStep()" style="background:none;border:none;color:var(--primary);font-weight:600;cursor:pointer;font-family:inherit" data-i18n="haveResetCode">I have a reset code</button>
+          <button type="button" onclick="exitVerifyMode()" style="background:none;border:none;color:var(--text-muted);cursor:pointer;font-family:inherit" data-i18n="backToSignin">Back to Sign In</button>
+        </div>
+      </form>
+
+      <form id="resetForm" style="display:none" autocomplete="off">
+        <div class="field">
+          <label for="resetEmail" data-i18n="email">Email</label>
+          <div class="input-wrap">
+            <input type="email" id="resetEmail" name="resetEmail" required autocomplete="email" placeholder="you@example.com">
+          </div>
+        </div>
+
+        <div class="field">
+          <label for="resetCode" data-i18n="resetCodeLabel">6-Digit Reset Code</label>
+          <div class="input-wrap">
+            <input type="text" id="resetCode" name="resetCode" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" required placeholder="000000" style="letter-spacing:4px;font-family:'JetBrains Mono',monospace;text-align:center">
+          </div>
+        </div>
+
+        <div class="field">
+          <label for="resetNewPassword" data-i18n="newPassword">New password</label>
+          <div class="input-wrap">
+            <input type="password" id="resetNewPassword" name="resetNewPassword" required minlength="6" maxlength="128" autocomplete="new-password">
+          </div>
+        </div>
+
+        <div class="field">
+          <label for="resetConfirmPassword" data-i18n="confirmPassword">Confirm password</label>
+          <div class="input-wrap">
+            <input type="password" id="resetConfirmPassword" name="resetConfirmPassword" required minlength="6" maxlength="128" autocomplete="new-password">
+          </div>
+        </div>
+
+        <button type="submit" class="submit-btn" id="resetSubmitBtn">
+          <span id="resetSubmitLabel" data-i18n="resetPasswordBtn">Reset Password</span>
+        </button>
+
+        <div style="display:flex;align-items:center;justify-content:space-between;margin-top:12px;font-size:0.8rem">
+          <button type="button" onclick="enterForgotMode()" style="background:none;border:none;color:var(--primary);font-weight:600;cursor:pointer;font-family:inherit" data-i18n="requestNewCode">Request new code</button>
           <button type="button" onclick="exitVerifyMode()" style="background:none;border:none;color:var(--text-muted);cursor:pointer;font-family:inherit" data-i18n="backToSignin">Back to Sign In</button>
         </div>
       </form>
@@ -564,6 +628,19 @@
         resendCode: 'Resend verification code',
         backToSignin: 'Back to Sign In',
         haveCodeLink: 'Have a verification code?',
+        forgotPasswordLink: 'Forgot password?',
+        sendResetCode: 'Send reset code',
+        sendingResetCode: 'Sending…',
+        haveResetCode: 'I have a reset code',
+        resetCodeLabel: '6-Digit Reset Code',
+        newPassword: 'New password',
+        confirmPassword: 'Confirm password',
+        resetPasswordBtn: 'Reset Password',
+        resettingPassword: 'Resetting…',
+        requestNewCode: 'Request new code',
+        passwordsDoNotMatch: 'Passwords do not match.',
+        invalidPasswordLength: 'Password must be between 6 and 128 characters.',
+        resendCooldown: 'Resend in {s}s',
         note: 'Public registration is disabled for cloud database.',
         pgNotConfigured: '{provider} Postgres is not configured in .env on the server.',
         pgDropdownTitle: 'Database connection settings',
@@ -610,6 +687,19 @@
         resendCode: 'ارسال مجدد کد تایید',
         backToSignin: 'بازگشت به ورود',
         haveCodeLink: 'کد تایید دارید؟',
+        forgotPasswordLink: 'رمز عبور را فراموش کرده‌اید؟',
+        sendResetCode: 'ارسال کد بازیابی',
+        sendingResetCode: 'در حال ارسال…',
+        haveResetCode: 'کد بازیابی دارم',
+        resetCodeLabel: 'کد بازیابی ۶ رقمی',
+        newPassword: 'رمز عبور جدید',
+        confirmPassword: 'تکرار رمز عبور',
+        resetPasswordBtn: 'تغییر رمز عبور',
+        resettingPassword: 'در حال تغییر…',
+        requestNewCode: 'درخواست کد جدید',
+        passwordsDoNotMatch: 'رمز عبور و تکرار آن یکسان نیستند.',
+        invalidPasswordLength: 'رمز عبور باید بین ۶ تا ۱۲۸ کاراکتر باشد.',
+        resendCooldown: 'ارسال مجدد ({s} ثانیه)',
         note: 'ثبت‌نام عمومی برای دیتابیس ابری غیرفعال است.',
         pgNotConfigured: 'آدرس دیتابیس {provider} در فایل .env سرور تنظیم نشده است.',
         pgDropdownTitle: 'تنظیمات اتصال دیتابیس',
@@ -645,7 +735,7 @@
       || (storedDbType === 'local' ? 'local' : 'supabase');
     if (!['local', 'supabase', 'arianet'].includes(selectedMode)) selectedMode = 'supabase';
     let dbType = selectedMode === 'local' ? 'local' : 'postgres';
-    let authMode = 'signin'; // signin | signup | verify
+    let authMode = 'signin'; // signin | signup | verify | forgot | reset
     let pgConnected = false;
     let pgStatus = 'unconfigured';
     let pgError = '';
@@ -669,8 +759,14 @@
     let sessionEpochByProvider = { local: 0, supabase: 0, arianet: 0 };
     let signupTurnstileId = null;
     let resendTurnstileId = null;
+    let forgotTurnstileId = null;
+    let resendCooldownTimer = null;
+    let resendCooldownRemaining = 0;
+    let forgotCooldownTimer = null;
+    let forgotCooldownRemaining = 0;
     // Held strictly in JS memory for auto-login right after email verification; never persisted.
     let pendingAutoLogin = null;
+    window.addEventListener('beforeunload', () => { pendingAutoLogin = null; });
 
     function bumpSessionEpoch(mode) {
       const m = mode || selectedMode;
@@ -962,6 +1058,55 @@
       try { window.turnstile.reset(widgetId); } catch {}
     }
 
+    function startResendCooldown(seconds) {
+      clearInterval(resendCooldownTimer);
+      resendCooldownRemaining = seconds || 60;
+      const updateBtn = () => {
+        const btn = document.getElementById('resendOtpBtn');
+        const t = i18n[lang] || i18n.en;
+        if (!btn) return;
+        if (resendCooldownRemaining > 0) {
+          btn.disabled = true;
+          btn.textContent = (t.resendCooldown || 'Resend in {s}s').replace('{s}', String(resendCooldownRemaining));
+        } else {
+          btn.disabled = false;
+          btn.textContent = t.resendCode;
+          clearInterval(resendCooldownTimer);
+          resendCooldownTimer = null;
+        }
+      };
+      updateBtn();
+      resendCooldownTimer = setInterval(() => {
+        resendCooldownRemaining -= 1;
+        updateBtn();
+      }, 1000);
+    }
+
+    function startForgotCooldown(seconds) {
+      clearInterval(forgotCooldownTimer);
+      forgotCooldownRemaining = seconds || 60;
+      const updateBtn = () => {
+        const btn = document.getElementById('forgotSubmitBtn');
+        const lbl = document.getElementById('forgotSubmitLabel');
+        const t = i18n[lang] || i18n.en;
+        if (!btn || !lbl) return;
+        if (forgotCooldownRemaining > 0) {
+          btn.disabled = true;
+          lbl.textContent = (t.resendCooldown || 'Resend in {s}s').replace('{s}', String(forgotCooldownRemaining));
+        } else {
+          btn.disabled = false;
+          lbl.textContent = t.sendResetCode;
+          clearInterval(forgotCooldownTimer);
+          forgotCooldownTimer = null;
+        }
+      };
+      updateBtn();
+      forgotCooldownTimer = setInterval(() => {
+        forgotCooldownRemaining -= 1;
+        updateBtn();
+      }, 1000);
+    }
+
     function enterVerifyMode(prefillEmail) {
       authMode = 'verify';
       document.getElementById('errBox').classList.remove('show');
@@ -970,6 +1115,34 @@
         document.getElementById('verifyEmail').value = prefillEmail;
       }
       document.getElementById('otpCode').value = '';
+      updateAuthUI();
+    }
+
+    function enterForgotMode() {
+      pendingAutoLogin = null;
+      const typed = (document.getElementById('username').value || '').trim();
+      const existingForgot = (document.getElementById('forgotEmail').value || '').trim();
+      if (!existingForgot && typed.includes('@')) {
+        document.getElementById('forgotEmail').value = typed;
+      }
+      authMode = 'forgot';
+      document.getElementById('errBox').classList.remove('show');
+      document.getElementById('okBox').classList.remove('show');
+      updateAuthUI();
+    }
+
+    function enterResetStep() {
+      pendingAutoLogin = null;
+      const forgotEmail = (document.getElementById('forgotEmail').value || '').trim();
+      if (forgotEmail) {
+        document.getElementById('resetEmail').value = forgotEmail;
+      }
+      document.getElementById('resetCode').value = '';
+      document.getElementById('resetNewPassword').value = '';
+      document.getElementById('resetConfirmPassword').value = '';
+      authMode = 'reset';
+      document.getElementById('errBox').classList.remove('show');
+      document.getElementById('okBox').classList.remove('show');
       updateAuthUI();
     }
 
@@ -989,9 +1162,12 @@
       const selectedConfigured = isSelectedProviderConfigured();
       const canSignup = isLocal || selectedSignupEnabled;
       if (!canSignup && authMode === 'signup') authMode = 'signin';
-      if (isLocal && authMode === 'verify') authMode = 'signin';
+      if (isLocal && (authMode === 'verify' || authMode === 'forgot' || authMode === 'reset')) authMode = 'signin';
 
       const isVerify = authMode === 'verify';
+      const isForgot = authMode === 'forgot';
+      const isReset = authMode === 'reset';
+      const isAltFlow = isVerify || isForgot || isReset;
       const isCloudSignup = !isLocal && authMode === 'signup';
       const showTurnstile = turnstileEnabled && !!turnstileSiteKey;
 
@@ -1018,8 +1194,15 @@
       const pgSetupLabelEl = document.querySelector('[data-i18n="pgSetupLabel"]');
       if (pgSetupLabelEl) pgSetupLabelEl.textContent = formatProviderText(t.pgSetupLabel);
 
-      document.getElementById('loginForm').style.display = isVerify ? 'none' : 'block';
+      document.getElementById('loginForm').style.display = isAltFlow ? 'none' : 'block';
       document.getElementById('verifyForm').style.display = isVerify ? 'block' : 'none';
+      document.getElementById('forgotForm').style.display = isForgot ? 'block' : 'none';
+      document.getElementById('resetForm').style.display = isReset ? 'block' : 'none';
+
+      const forgotLink = document.getElementById('forgotPassLink');
+      if (forgotLink) {
+        forgotLink.style.display = (!isLocal && authMode === 'signin' && selectedConfigured) ? 'inline-block' : 'none';
+      }
 
       document.getElementById('emailField').style.display = isCloudSignup ? 'block' : 'none';
       document.getElementById('email').required = isCloudSignup;
@@ -1037,11 +1220,19 @@
         ensureTurnstileWidget('resendTurnstile', resendTurnstileId, id => { resendTurnstileId = id; });
       }
 
-      document.getElementById('localAuthSwitch').style.display = (!isVerify && canSignup) ? 'block' : 'none';
-      document.getElementById('verifyShortcut').style.display = (!isVerify && !isLocal && selectedConfigured) ? 'block' : 'none';
+      const forgotTurnstileWrap = document.getElementById('forgotTurnstileWrap');
+      if (forgotTurnstileWrap) {
+        forgotTurnstileWrap.style.display = (isForgot && selectedSignupEnabled && showTurnstile) ? 'block' : 'none';
+        if (isForgot && selectedSignupEnabled && showTurnstile) {
+          ensureTurnstileWidget('forgotTurnstile', forgotTurnstileId, id => { forgotTurnstileId = id; });
+        }
+      }
+
+      document.getElementById('localAuthSwitch').style.display = (!isAltFlow && canSignup) ? 'block' : 'none';
+      document.getElementById('verifyShortcut').style.display = (!isAltFlow && !isLocal && selectedConfigured) ? 'block' : 'none';
 
       const noteEl = document.getElementById('cloudNote');
-      if (isLocal || selectedSignupEnabled || isVerify) {
+      if (isLocal || selectedSignupEnabled || isAltFlow) {
         noteEl.style.display = 'none';
       } else {
         noteEl.style.display = 'block';
@@ -1295,7 +1486,7 @@
           throw new Error(data.error || 'Request failed');
         }
         if (authMode === 'signup') {
-          if (data.verification_required) {
+          if (data.verification_required || data.verification_pending) {
             pendingAutoLogin = {
               email: (data.email || payload.email || '').trim().toLowerCase(),
               username: payload.username,
@@ -1421,8 +1612,12 @@
         });
         const data = await res.json().catch(() => ({}));
         if (!res.ok) {
+          if (res.status === 429 && data.code === 'OTP_COOLDOWN') {
+            startResendCooldown(60);
+          }
           throw new Error(data.error || 'Failed to resend verification code');
         }
+        startResendCooldown(60);
         okBox.textContent = data.message || 'Verification code sent.';
         okBox.classList.add('show');
       } catch (err) {
@@ -1430,9 +1625,138 @@
         errBox.classList.add('show');
       } finally {
         resetTurnstileWidget(resendTurnstileId);
-        btn.disabled = false;
+        if (resendCooldownRemaining <= 0) {
+          btn.disabled = false;
+        }
       }
     }
+
+    document.getElementById('forgotForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const errBox = document.getElementById('errBox');
+      const okBox = document.getElementById('okBox');
+      const btn = document.getElementById('forgotSubmitBtn');
+      const lbl = document.getElementById('forgotSubmitLabel');
+      const t = i18n[lang] || i18n.en;
+      errBox.classList.remove('show');
+      okBox.classList.remove('show');
+
+      const email = document.getElementById('forgotEmail').value.trim().toLowerCase();
+      if (!email) {
+        errBox.textContent = 'Please enter your email address.';
+        errBox.classList.add('show');
+        return;
+      }
+
+      btn.disabled = true;
+      lbl.textContent = t.sendingResetCode;
+      try {
+        const res = await fetch('/api/auth/request-password-reset', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            email: email,
+            cloud_provider: selectedMode === 'arianet' ? 'arianet' : 'supabase',
+            turnstile_token: getTurnstileResponse(forgotTurnstileId)
+          })
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          if (res.status === 429 && data.code === 'OTP_COOLDOWN') {
+            startForgotCooldown(60);
+          }
+          throw new Error(data.error || data.message || 'Failed to send reset code');
+        }
+        startForgotCooldown(60);
+        document.getElementById('resetEmail').value = email;
+        authMode = 'reset';
+        updateAuthUI();
+        okBox.textContent = data.message || 'If an account exists for that email, a password reset code has been sent.';
+        okBox.classList.add('show');
+      } catch (err) {
+        errBox.textContent = formatProviderNetworkError(selectedMode, err);
+        errBox.classList.add('show');
+        if (forgotCooldownRemaining <= 0) {
+          btn.disabled = false;
+          lbl.textContent = t.sendResetCode;
+        }
+      } finally {
+        resetTurnstileWidget(forgotTurnstileId);
+      }
+    });
+
+    document.getElementById('resetForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const errBox = document.getElementById('errBox');
+      const okBox = document.getElementById('okBox');
+      const btn = document.getElementById('resetSubmitBtn');
+      const lbl = document.getElementById('resetSubmitLabel');
+      const t = i18n[lang] || i18n.en;
+      errBox.classList.remove('show');
+      okBox.classList.remove('show');
+
+      const email = document.getElementById('resetEmail').value.trim().toLowerCase();
+      const code = document.getElementById('resetCode').value.replace(/\D/g, '').slice(0, 6);
+      const newPassword = document.getElementById('resetNewPassword').value;
+      const confirmPassword = document.getElementById('resetConfirmPassword').value;
+
+      if (newPassword.length < 6 || newPassword.length > 128) {
+        errBox.textContent = t.invalidPasswordLength;
+        errBox.classList.add('show');
+        return;
+      }
+      if (newPassword !== confirmPassword) {
+        errBox.textContent = t.passwordsDoNotMatch;
+        errBox.classList.add('show');
+        return;
+      }
+      if (code.length !== 6) {
+        errBox.textContent = 'Please enter a valid 6-digit reset code.';
+        errBox.classList.add('show');
+        return;
+      }
+
+      btn.disabled = true;
+      lbl.textContent = t.resettingPassword;
+      try {
+        const res = await fetch('/api/auth/reset-password', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            email: email,
+            code: code,
+            new_password: newPassword,
+            cloud_provider: selectedMode === 'arianet' ? 'arianet' : 'supabase'
+          })
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          throw new Error(data.error || data.message || 'Password reset failed');
+        }
+        pendingAutoLogin = null;
+        document.getElementById('username').value = email;
+        document.getElementById('password').value = '';
+        authMode = 'signin';
+        updateAuthUI();
+        okBox.textContent = data.message || 'Password reset successfully. You can now sign in.';
+        okBox.classList.add('show');
+      } catch (err) {
+        errBox.textContent = formatProviderNetworkError(selectedMode, err);
+        errBox.classList.add('show');
+      } finally {
+        btn.disabled = false;
+        lbl.textContent = t.resetPasswordBtn;
+      }
+    });
+
+    ['otpCode', 'resetCode'].forEach(id => {
+      const el = document.getElementById(id);
+      if (el) {
+        el.addEventListener('input', () => {
+          el.value = el.value.replace(/\D/g, '').slice(0, 6);
+        });
+      }
+    });
   </script>
 </body>
 </html>

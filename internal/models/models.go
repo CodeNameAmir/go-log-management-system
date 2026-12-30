@@ -6,7 +6,9 @@ import "time"
 type User struct {
 	ID                 string    `json:"id"`
 	Username           string    `json:"username"`
+	Email              string    `json:"email,omitempty"`
 	PasswordHash       string    `json:"-"`
+	HasPassword        bool      `json:"has_password"`
 	MustChangePassword bool      `json:"must_change_password"`
 	CreatedAt          time.Time `json:"created_at"`
 }

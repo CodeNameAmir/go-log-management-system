@@ -13,6 +13,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -35,6 +36,33 @@ const (
 	sessionDuration    = rememberSessionTTL
 	maxGoogleIDTokLen  = 8192
 )
+
+var (
+	usernamePatternRe = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{1,63}$`)
+	sixDigitOTPRe     = regexp.MustCompile(`^[0-9]{6}$`)
+)
+
+func boolPtrOrDefault(p *bool, def bool) bool {
+	if p == nil {
+		return def
+	}
+	return *p
+}
+
+func validatePasswordLen(pw string) bool {
+	return len(pw) >= 6 && len(pw) <= 128
+}
+
+func validateNewUsername(raw string) (string, string, string) {
+	u := strings.ToLower(strings.TrimSpace(raw))
+	if !usernamePatternRe.MatchString(u) {
+		return "", "INVALID_USERNAME", "Username must be 2-64 characters, start with a letter or digit, and contain only lowercase letters, digits, dots, underscores, or hyphens."
+	}
+	if u == "admin" {
+		return "", "USERNAME_RESERVED", "This username is reserved."
+	}
+	return u, "", ""
+}
 
 func sessionCookieName(provider string) string {
 	if strings.EqualFold(strings.TrimSpace(provider), CloudProviderArianet) {
@@ -256,6 +284,15 @@ func (s *Server) RequireAuth(next http.HandlerFunc) http.HandlerFunc {
 			var err error
 			sess, err = db.GetSessionByTokenHash(r.Context(), tokHash)
 			if err != nil {
+				var rpcErr *RPCError
+				isAuthReject := errors.Is(err, database.ErrNotFound) ||
+					(errors.As(err, &rpcErr) && (rpcErr.StatusCode == http.StatusUnauthorized || rpcErr.StatusCode == http.StatusForbidden || rpcErr.Code == "42501"))
+				if !isAuthReject {
+					slog.Warn("session lookup transient error (keeping cookie)", "provider", provider, "path", r.URL.Path, "err", err)
+					writeError(w, http.StatusServiceUnavailable, "temporary session verification error")
+					return
+				}
+				slog.Warn("session rejected", "provider", provider, "path", r.URL.Path, "err", err)
 				s.sessMu.Lock()
 				delete(s.sessionCache, cacheKey)
 				s.sessMu.Unlock()
@@ -393,8 +430,8 @@ func (s *Server) handleSignup(w http.ResponseWriter, r *http.Request) {
 		writeCodeError(w, http.StatusBadRequest, "INVALID_EMAIL", "valid email address is required")
 		return
 	}
-	if len(password) < 6 {
-		writeCodeError(w, http.StatusBadRequest, "INVALID_PASSWORD", "password must be at least 6 characters")
+	if !validatePasswordLen(password) {
+		writeCodeError(w, http.StatusBadRequest, "INVALID_PASSWORD", "password must be between 6 and 128 characters")
 		return
 	}
 
@@ -450,6 +487,7 @@ func (s *Server) handleSignup(w http.ResponseWriter, r *http.Request) {
 
 	writeJSON(w, http.StatusCreated, map[string]any{
 		"ok":                    true,
+		"verification_pending":  true,
 		"verification_required": true,
 		"email":                 email,
 		"username":              username,
@@ -712,6 +750,8 @@ func (s *Server) handleCloudLogin(w http.ResponseWriter, r *http.Request, client
 	writeJSON(w, http.StatusOK, map[string]any{
 		"id":                   res.User.ID,
 		"username":             res.User.Username,
+		"email":                res.User.Email,
+		"has_password":         boolPtrOrDefault(res.User.HasPassword, true),
 		"db_type":              "postgres",
 		"cloud_provider":       provider,
 		"must_change_password": res.User.MustChangePassword,
@@ -794,7 +834,9 @@ func (s *Server) handleGoogleLogin(w http.ResponseWriter, r *http.Request) {
 		User    struct {
 			ID                 string `json:"id"`
 			Username           string `json:"username"`
+			Email              string `json:"email"`
 			MustChangePassword bool   `json:"must_change_password"`
+			HasPassword        *bool  `json:"has_password"`
 		} `json:"user"`
 	}
 	if err := json.Unmarshal(body, &upstream); err != nil {
@@ -842,6 +884,8 @@ func (s *Server) handleGoogleLogin(w http.ResponseWriter, r *http.Request) {
 		"user": map[string]any{
 			"id":                   upstream.User.ID,
 			"username":             upstream.User.Username,
+			"email":                upstream.User.Email,
+			"has_password":         boolPtrOrDefault(upstream.User.HasPassword, true),
 			"must_change_password": upstream.User.MustChangePassword,
 			"db_type":              "postgres",
 			"cloud_provider":       provider,
@@ -1005,6 +1049,177 @@ func (s *Server) handleResendOTP(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+func (s *Server) handleRequestPasswordReset(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Email          string `json:"email"`
+		CloudProvider  string `json:"cloud_provider"`
+		TurnstileToken string `json:"turnstile_token"`
+	}
+	if err := readJSON(w, r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid json")
+		return
+	}
+
+	client, provider := s.authClientFor(req.CloudProvider)
+	useDirect := s.directSignupEnabled(provider)
+	useEdge := !useDirect && s.edgePublicAuthEnabled(provider)
+	if !useDirect && !useEdge {
+		writeCodeError(w, http.StatusServiceUnavailable, "PUBLIC_SIGNUP_DISABLED", "password reset is not configured for "+provider)
+		return
+	}
+
+	email := strings.ToLower(strings.TrimSpace(req.Email))
+	if email == "" || !strings.Contains(email, "@") || !strings.Contains(email, ".") {
+		writeCodeError(w, http.StatusBadRequest, "INVALID_EMAIL", "valid email address is required")
+		return
+	}
+
+	if useEdge {
+		status, body, err := client.CallPublicAuth(r.Context(), map[string]any{
+			"action":          "request_password_reset",
+			"email":           email,
+			"turnstile_token": strings.TrimSpace(req.TurnstileToken),
+		})
+		if err != nil {
+			slog.Error("public-auth request_password_reset proxy failed", "provider", provider, "err", err)
+			writeCodeError(w, http.StatusBadGateway, "UPSTREAM_ERROR", "authentication service error")
+			return
+		}
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		w.WriteHeader(status)
+		_, _ = w.Write(body)
+		return
+	}
+
+	if err := s.turnstile.Verify(r.Context(), req.TurnstileToken, clientIPFromRequest(r)); err != nil {
+		slog.Warn("password reset turnstile failed", "err", err)
+		writeCodeError(w, http.StatusBadRequest, "CAPTCHA_FAILED", "CAPTCHA verification failed. Please try again.")
+		return
+	}
+
+	otp, err := generateSixDigitOTP()
+	if err != nil {
+		slog.Error("generate password reset otp", "err", err)
+		writeError(w, http.StatusInternalServerError, "failed to generate reset code")
+		return
+	}
+	codeHash := hashToken(otp)
+
+	res, err := client.RequestPasswordResetOTP(r.Context(), email, codeHash, defaultOTPTTLMinutes)
+	if err != nil {
+		var rpcErr *RPCError
+		if errors.As(err, &rpcErr) {
+			switch rpcErr.Code {
+			case "OTP_COOLDOWN":
+				writeCodeError(w, http.StatusTooManyRequests, "OTP_COOLDOWN", "Please wait 60 seconds before requesting another reset code.")
+				return
+			case "RATE_LIMITED":
+				writeCodeError(w, http.StatusTooManyRequests, "RATE_LIMITED", "Too many password reset requests. Please try again later.")
+				return
+			}
+		}
+		slog.Error("request password reset rpc failed", "provider", provider, "err", err)
+		writeError(w, http.StatusBadGateway, "failed to issue reset code")
+		return
+	}
+
+	if res.ShouldSend {
+		targetEmail := strings.TrimSpace(res.Email)
+		if targetEmail == "" {
+			targetEmail = email
+		}
+		if err := s.resend.SendPasswordResetOTPEmail(r.Context(), targetEmail, res.Username, otp, defaultOTPTTLMinutes); err != nil {
+			slog.Error("password reset email delivery failed", "err", err, "email", targetEmail)
+			_ = client.ClearResetCooldown(r.Context(), targetEmail)
+			writeCodeError(w, http.StatusBadGateway, "EMAIL_DELIVERY_FAILED", "Failed to send password reset email. Please try again.")
+			return
+		}
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":      true,
+		"message": "If an account exists for that email, a password reset code has been sent.",
+	})
+}
+
+func (s *Server) handleResetPassword(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Email         string `json:"email"`
+		Code          string `json:"code"`
+		NewPassword   string `json:"new_password"`
+		CloudProvider string `json:"cloud_provider"`
+	}
+	if err := readJSON(w, r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid json")
+		return
+	}
+
+	client, provider := s.authClientFor(req.CloudProvider)
+	if client == nil || !client.Enabled() {
+		writeError(w, http.StatusServiceUnavailable, "password reset is not configured for "+provider)
+		return
+	}
+
+	email := strings.ToLower(strings.TrimSpace(req.Email))
+	code := strings.TrimSpace(req.Code)
+	if email == "" || !strings.Contains(email, "@") || !strings.Contains(email, ".") {
+		writeCodeError(w, http.StatusBadRequest, "INVALID_EMAIL", "valid email address is required")
+		return
+	}
+	if !sixDigitOTPRe.MatchString(code) {
+		writeCodeError(w, http.StatusBadRequest, "INVALID_OTP", "a 6-digit reset code is required")
+		return
+	}
+	if !validatePasswordLen(req.NewPassword) {
+		writeCodeError(w, http.StatusBadRequest, "INVALID_PASSWORD", "password must be between 6 and 128 characters")
+		return
+	}
+
+	res, err := client.ResetPassword(r.Context(), email, code, req.NewPassword)
+	if err != nil {
+		var rpcErr *RPCError
+		if errors.As(err, &rpcErr) {
+			switch rpcErr.Code {
+			case "RATE_LIMITED":
+				writeCodeError(w, http.StatusTooManyRequests, "RATE_LIMITED", "Too many password reset attempts. Please try again later.")
+				return
+			case "OTP_LOCKED":
+				writeCodeError(w, http.StatusTooManyRequests, "OTP_LOCKED", "Too many failed attempts. Please request a new reset code.")
+				return
+			case "INVALID_OTP", "OTP_EXPIRED", "INVALID_PASSWORD":
+				writeCodeError(w, http.StatusBadRequest, rpcErr.Code, cleanErrorMessage(rpcErr.Message))
+				return
+			}
+		}
+		slog.Error("reset password rpc failed", "provider", provider, "err", err)
+		writeError(w, http.StatusBadGateway, "failed to reset password")
+		return
+	}
+
+	if !res.OK {
+		status := http.StatusBadRequest
+		if res.Code == "OTP_LOCKED" || res.Code == "RATE_LIMITED" {
+			status = http.StatusTooManyRequests
+		}
+		msg := res.Message
+		if msg == "" {
+			msg = "Invalid or expired reset code."
+		}
+		writeCodeError(w, status, res.Code, msg)
+		return
+	}
+
+	msg := res.Message
+	if msg == "" {
+		msg = "Password reset successfully. You can now sign in."
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":      true,
+		"code":    "PASSWORD_RESET",
+		"message": msg,
+	})
+}
+
 func (s *Server) setAuthCookies(w http.ResponseWriter, rawToken, dbType string, expiresAt time.Time) {
 	s.setAuthCookiesFull(w, nil, rawToken, dbType, "", true, expiresAt)
 }
@@ -1123,9 +1338,31 @@ func (s *Server) handleMe(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"id":                   u.ID,
 		"username":             u.Username,
+		"email":                u.Email,
+		"has_password":         u.HasPassword,
 		"must_change_password": u.MustChangePassword,
 		"dialect":              db.Dialect(),
 	})
+}
+
+func (s *Server) rotateCloudSessionCookie(w http.ResponseWriter, r *http.Request, provider, userID, oldToken, newToken string) {
+	if strings.TrimSpace(newToken) == "" {
+		return
+	}
+	rememberMe := s.readRememberPreference(r, provider)
+	ttl := sessionTTL(rememberMe)
+	expiresAt := time.Now().UTC().Add(ttl)
+	tokHash := hashToken(newToken)
+	oldKey := sessionCacheKey(provider, hashToken(oldToken))
+	newKey := sessionCacheKey(provider, tokHash)
+	s.sessMu.Lock()
+	delete(s.sessionCache, oldKey)
+	s.sessionCache[newKey] = cachedSession{
+		sess:     models.Session{UserID: userID, TokenHash: tokHash, ExpiresAt: expiresAt},
+		cachedAt: time.Now().UTC(),
+	}
+	s.sessMu.Unlock()
+	s.setAuthCookiesFull(w, r, newToken, "postgres", provider, rememberMe, expiresAt)
 }
 
 func (s *Server) handleChangePassword(w http.ResponseWriter, r *http.Request) {
@@ -1137,16 +1374,14 @@ func (s *Server) handleChangePassword(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid json")
 		return
 	}
-	if len(req.NewPassword) < 6 {
-		writeError(w, http.StatusBadRequest, "password must be at least 6 characters")
+	if !validatePasswordLen(req.NewPassword) {
+		writeCodeError(w, http.StatusBadRequest, "INVALID_PASSWORD", "password must be between 6 and 128 characters")
 		return
 	}
 
 	userID := getUserID(r)
-	db := s.dbFor(r)
-	if rpc, ok := db.(*cloudRPCStore); ok {
-		provider := s.requestCloudProvider(r)
-		res, err := rpc.client.ChangePassword(r.Context(), rpc.token, req.CurrentPassword, req.NewPassword)
+	if client, provider, rawToken, ok := s.cloudAuthRPCFor(r); ok {
+		res, err := client.ChangePassword(r.Context(), rawToken, req.CurrentPassword, req.NewPassword)
 		if err != nil {
 			var rpcErr *RPCError
 			if errors.As(err, &rpcErr) && (rpcErr.StatusCode == http.StatusUnauthorized || rpcErr.StatusCode == http.StatusBadRequest || rpcErr.StatusCode == http.StatusForbidden) {
@@ -1157,25 +1392,21 @@ func (s *Server) handleChangePassword(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusBadGateway, "failed to update password")
 			return
 		}
-		if strings.TrimSpace(res.Token) != "" {
-			rememberMe := s.readRememberPreference(r, provider)
-			ttl := sessionTTL(rememberMe)
-			expiresAt := time.Now().UTC().Add(ttl)
-			tokHash := hashToken(res.Token)
-			oldKey := sessionCacheKey(provider, hashToken(rpc.token))
-			newKey := sessionCacheKey(provider, tokHash)
-			s.sessMu.Lock()
-			delete(s.sessionCache, oldKey)
-			s.sessionCache[newKey] = cachedSession{
-				sess:     models.Session{UserID: userID, TokenHash: tokHash, ExpiresAt: expiresAt},
-				cachedAt: time.Now().UTC(),
+		s.rotateCloudSessionCookie(w, r, provider, userID, rawToken, res.Token)
+		resp := map[string]any{"ok": true}
+		if res.User != nil {
+			resp["user"] = map[string]any{
+				"id":                   res.User.ID,
+				"username":             res.User.Username,
+				"email":                res.User.Email,
+				"has_password":         boolPtrOrDefault(res.User.HasPassword, true),
+				"must_change_password": res.User.MustChangePassword,
 			}
-			s.sessMu.Unlock()
-			s.setAuthCookiesFull(w, r, res.Token, "postgres", provider, rememberMe, expiresAt)
 		}
-		writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+		writeJSON(w, http.StatusOK, resp)
 		return
 	}
+	db := s.dbFor(r)
 	u, err := db.GetUserByID(r.Context(), userID)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "db error")
@@ -1207,4 +1438,196 @@ func (s *Server) handleChangePassword(w http.ResponseWriter, r *http.Request) {
 	}
 
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+func (s *Server) handleSetPassword(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		NewPassword string `json:"new_password"`
+	}
+	if err := readJSON(w, r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid json")
+		return
+	}
+	if !validatePasswordLen(req.NewPassword) {
+		writeCodeError(w, http.StatusBadRequest, "INVALID_PASSWORD", "password must be between 6 and 128 characters")
+		return
+	}
+
+	userID := getUserID(r)
+	if client, provider, rawToken, ok := s.cloudAuthRPCFor(r); ok {
+		res, err := client.SetPassword(r.Context(), rawToken, req.NewPassword)
+		if err != nil {
+			var rpcErr *RPCError
+			if errors.As(err, &rpcErr) {
+				if rpcErr.Code == "PASSWORD_ALREADY_SET" {
+					writeCodeError(w, http.StatusConflict, "PASSWORD_ALREADY_SET", "This account already has a password. Use Change Password instead.")
+					return
+				}
+				if rpcErr.StatusCode == http.StatusUnauthorized || rpcErr.StatusCode == http.StatusForbidden {
+					writeCodeError(w, http.StatusUnauthorized, rpcErr.Code, cleanErrorMessage(rpcErr.Message))
+					return
+				}
+				if rpcErr.StatusCode == http.StatusBadRequest {
+					writeCodeError(w, http.StatusBadRequest, rpcErr.Code, cleanErrorMessage(rpcErr.Message))
+					return
+				}
+			}
+			slog.Error("cloud rpc set password failed", "err", err)
+			writeError(w, http.StatusBadGateway, "failed to set password")
+			return
+		}
+		s.rotateCloudSessionCookie(w, r, provider, userID, rawToken, res.Token)
+		resp := map[string]any{"ok": true}
+		if res.User != nil {
+			resp["user"] = map[string]any{
+				"id":                   res.User.ID,
+				"username":             res.User.Username,
+				"email":                res.User.Email,
+				"has_password":         boolPtrOrDefault(res.User.HasPassword, true),
+				"must_change_password": res.User.MustChangePassword,
+			}
+		}
+		writeJSON(w, http.StatusOK, resp)
+		return
+	}
+
+	db := s.dbFor(r)
+	u, err := db.GetUserByID(r.Context(), userID)
+	if err != nil {
+		if errors.Is(err, database.ErrNotFound) {
+			writeError(w, http.StatusUnauthorized, "unauthorized")
+			return
+		}
+		writeError(w, http.StatusInternalServerError, "db error")
+		return
+	}
+	if u.HasPassword {
+		writeCodeError(w, http.StatusConflict, "PASSWORD_ALREADY_SET", "This account already has a password. Use Change Password instead.")
+		return
+	}
+	var newHash string
+	if db.Dialect() == "postgres" {
+		newHash, err = hashPasswordV2(req.NewPassword)
+	} else {
+		var hash []byte
+		hash, err = bcrypt.GenerateFromPassword([]byte(req.NewPassword), bcrypt.DefaultCost)
+		newHash = string(hash)
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "encryption failed")
+		return
+	}
+	if err := db.UpdatePassword(r.Context(), userID, newHash, true); err != nil {
+		slog.Error("failed to set password", "err", err)
+		writeError(w, http.StatusInternalServerError, "failed to set password")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok": true,
+		"user": map[string]any{
+			"id":                   u.ID,
+			"username":             u.Username,
+			"email":                u.Email,
+			"has_password":         true,
+			"must_change_password": false,
+		},
+	})
+}
+
+func (s *Server) handleChangeUsername(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		NewUsername string `json:"new_username"`
+	}
+	if err := readJSON(w, r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid json")
+		return
+	}
+
+	newUsername, errCode, errMsg := validateNewUsername(req.NewUsername)
+	if errCode != "" {
+		writeCodeError(w, http.StatusBadRequest, errCode, errMsg)
+		return
+	}
+
+	userID := getUserID(r)
+	if client, _, rawToken, ok := s.cloudAuthRPCFor(r); ok {
+		res, err := client.ChangeUsername(r.Context(), rawToken, newUsername)
+		if err != nil {
+			var rpcErr *RPCError
+			if errors.As(err, &rpcErr) {
+				switch rpcErr.Code {
+				case "USERNAME_TAKEN":
+					writeCodeError(w, http.StatusConflict, "USERNAME_TAKEN", "This username is already taken.")
+					return
+				case "INVALID_USERNAME", "USERNAME_RESERVED":
+					writeCodeError(w, http.StatusBadRequest, rpcErr.Code, cleanErrorMessage(rpcErr.Message))
+					return
+				}
+				if rpcErr.StatusCode == http.StatusUnauthorized || rpcErr.StatusCode == http.StatusForbidden {
+					writeCodeError(w, http.StatusUnauthorized, rpcErr.Code, cleanErrorMessage(rpcErr.Message))
+					return
+				}
+			}
+			slog.Error("cloud rpc change username failed", "err", err)
+			writeError(w, http.StatusBadGateway, "failed to change username")
+			return
+		}
+		if !res.OK {
+			status := http.StatusBadRequest
+			if res.Code == "USERNAME_TAKEN" {
+				status = http.StatusConflict
+			}
+			msg := res.Message
+			if msg == "" {
+				msg = "Could not update username."
+			}
+			writeCodeError(w, status, res.Code, msg)
+			return
+		}
+		resp := map[string]any{"ok": true}
+		if res.User != nil {
+			resp["user"] = map[string]any{
+				"id":                   res.User.ID,
+				"username":             res.User.Username,
+				"email":                res.User.Email,
+				"has_password":         boolPtrOrDefault(res.User.HasPassword, true),
+				"must_change_password": res.User.MustChangePassword,
+			}
+		}
+		writeJSON(w, http.StatusOK, resp)
+		return
+	}
+
+	db := s.dbFor(r)
+	if err := db.UpdateUsername(r.Context(), userID, newUsername); err != nil {
+		if errors.Is(err, database.ErrDuplicate) {
+			writeCodeError(w, http.StatusConflict, "USERNAME_TAKEN", "This username is already taken.")
+			return
+		}
+		if errors.Is(err, database.ErrNotFound) {
+			writeError(w, http.StatusUnauthorized, "unauthorized")
+			return
+		}
+		slog.Error("update username failed", "err", err)
+		writeError(w, http.StatusInternalServerError, "failed to update username")
+		return
+	}
+	u, err := db.GetUserByID(r.Context(), userID)
+	if err != nil {
+		writeJSON(w, http.StatusOK, map[string]any{
+			"ok":   true,
+			"user": map[string]any{"id": userID, "username": newUsername},
+		})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok": true,
+		"user": map[string]any{
+			"id":                   u.ID,
+			"username":             u.Username,
+			"email":                u.Email,
+			"has_password":         u.HasPassword,
+			"must_change_password": u.MustChangePassword,
+		},
+	})
 }

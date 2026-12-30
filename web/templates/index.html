@@ -1815,6 +1815,8 @@
           <div>
             <div class="settings-info-label">Signed in as</div>
             <div class="settings-info-val" id="setSignedInUser">user</div>
+            <div id="setSignedInEmail" style="font-size:0.78rem;color:var(--text-muted);margin-top:2px;display:none"></div>
+            <div id="setGoogleOnlyBadge" style="display:none;margin-top:6px;font-size:0.72rem;font-weight:600;padding:2px 8px;border-radius:999px;background:rgba(59,130,246,0.14);color:var(--primary);width:fit-content">Google-only account (no password set)</div>
           </div>
           <div style="text-align:end">
             <div class="settings-info-label">Storage</div>
@@ -1862,22 +1864,35 @@
 
         <div class="settings-divider"></div>
 
-        <div style="font-size:0.86rem;font-weight:600;margin-bottom:12px">Change password</div>
-        <div class="field">
-          <label>Current password</label>
-          <input type="password" id="curPass">
+        <div style="font-size:0.86rem;font-weight:600;margin-bottom:12px">Change username</div>
+        <div style="display:flex;gap:10px;align-items:flex-end;margin-bottom:4px">
+          <div class="field" style="flex:1;margin-bottom:0">
+            <label for="newUsernameInput">Username</label>
+            <input type="text" id="newUsernameInput" autocomplete="username" placeholder="username">
+          </div>
+          <button class="btn" id="updateUsernameBtn" onclick="changeUsername()">Save username</button>
+        </div>
+        <div style="font-size:0.74rem;color:var(--text-dim);margin-top:4px">2–64 chars, lowercase letters, digits, dots, underscores, or hyphens.</div>
+
+        <div class="settings-divider"></div>
+
+        <div id="passwordSectionTitle" style="font-size:0.86rem;font-weight:600;margin-bottom:12px">Change password</div>
+        <div id="setPasswordHint" style="display:none;font-size:0.78rem;color:var(--text-muted);margin-bottom:10px">Your account was created with Google Sign-In and does not have a password yet. Set one below to also sign in with email and password.</div>
+        <div class="field" id="curPassField">
+          <label for="curPass">Current password</label>
+          <input type="password" id="curPass" autocomplete="current-password">
         </div>
         <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
           <div class="field">
-            <label>New password</label>
-            <input type="password" id="newPass">
+            <label for="newPass">New password</label>
+            <input type="password" id="newPass" minlength="6" maxlength="128" autocomplete="new-password">
           </div>
           <div class="field">
-            <label>Confirm password</label>
-            <input type="password" id="confirmPass">
+            <label for="confirmPass">Confirm password</label>
+            <input type="password" id="confirmPass" minlength="6" maxlength="128" autocomplete="new-password">
           </div>
         </div>
-        <button class="btn" id="updatePassBtn" onclick="changePassword()">Update password</button>
+        <button class="btn" id="updatePassBtn" onclick="submitAccountPassword()">Update password</button>
       </div>
 
       <div id="settingsTaxTab" style="display:none">
@@ -1984,6 +1999,9 @@
     const SWATCHES = ['#3b82f6','#10b981','#f59e0b','#ec4899','#8b5cf6','#06b6d4','#ef4444','#84cc16','#f97316','#64748b'];
     let state = {
       dialect: 'postgres',
+      username: '',
+      email: '',
+      hasPassword: true,
       view: 'all', // all | pinned | stats
       categoryId: '',
       tagId: '',
@@ -2513,6 +2531,8 @@
         const boot = await api('/api/bootstrap');
         const prevScope = localStorage.getItem('lb_login_scope') || '';
         state.username = boot.user.username || '';
+        state.email = boot.user.email || '';
+        state.hasPassword = (typeof boot.user.has_password === 'boolean') ? boot.user.has_password : true;
         state.dialect = boot.user.dialect || 'sqlite';
         const nextScope = `${state.username}:${state.dialect}`;
         if (prevScope && prevScope !== nextScope) {
@@ -3667,8 +3687,37 @@
     }
 
     /* Settings & API Tokens */
+    function syncAccountSettingsUI() {
+      const userEl = document.getElementById('setSignedInUser');
+      if (userEl) userEl.textContent = state.username || document.getElementById('navUsername').textContent;
+      const emailEl = document.getElementById('setSignedInEmail');
+      if (emailEl) {
+        if (state.email) {
+          emailEl.textContent = state.email;
+          emailEl.style.display = 'block';
+        } else {
+          emailEl.textContent = '';
+          emailEl.style.display = 'none';
+        }
+      }
+      const badgeEl = document.getElementById('setGoogleOnlyBadge');
+      if (badgeEl) badgeEl.style.display = state.hasPassword === false ? 'block' : 'none';
+      const unameInp = document.getElementById('newUsernameInput');
+      if (unameInp) unameInp.value = state.username || document.getElementById('navUsername').textContent || '';
+
+      const isSetMode = state.hasPassword === false;
+      const titleEl = document.getElementById('passwordSectionTitle');
+      const hintEl = document.getElementById('setPasswordHint');
+      const curField = document.getElementById('curPassField');
+      const btnEl = document.getElementById('updatePassBtn');
+      if (titleEl) titleEl.textContent = isSetMode ? 'Set password' : 'Change password';
+      if (hintEl) hintEl.style.display = isSetMode ? 'block' : 'none';
+      if (curField) curField.style.display = isSetMode ? 'none' : 'block';
+      if (btnEl) btnEl.textContent = isSetMode ? 'Set password' : 'Update password';
+    }
+
     function openSettingsModal() {
-      document.getElementById('setSignedInUser').textContent = document.getElementById('navUsername').textContent;
+      syncAccountSettingsUI();
       document.getElementById('setStorageLabel').textContent = document.getElementById('storageLabel').textContent;
       applyPrefs();
       document.getElementById('createdTokenBox').style.display = 'none';
@@ -3816,18 +3865,82 @@
       toast('Token revoked');
       loadTokens();
     }
+    async function changeUsername() {
+      const inp = document.getElementById('newUsernameInput');
+      const new_username = (inp ? inp.value : '').trim().toLowerCase();
+      if (!/^[a-z0-9][a-z0-9._-]{1,63}$/.test(new_username)) {
+        return toast('Username must be 2-64 chars (lowercase letters, digits, ., _, -)');
+      }
+      if (new_username === 'admin') {
+        return toast('This username is reserved');
+      }
+      setBtnLoading('updateUsernameBtn', true, 'Saving...');
+      try {
+        const res = await api('/api/change-username', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ new_username })
+        });
+        const updated = (res.user && res.user.username) ? res.user.username : new_username;
+        state.username = updated;
+        document.getElementById('navUsername').textContent = updated;
+        localStorage.setItem('lb_login_scope', `${state.username}:${state.dialect}`);
+        syncAccountSettingsUI();
+        toast('Username updated');
+      } catch (err) {
+        toast(err.message || 'Failed to update username');
+      } finally {
+        setBtnLoading('updateUsernameBtn', false);
+      }
+    }
+
+    function submitAccountPassword() {
+      if (state.hasPassword === false) return setPassword();
+      return changePassword();
+    }
+
+    async function setPassword() {
+      const new_password = document.getElementById('newPass').value;
+      const confirm_password = document.getElementById('confirmPass').value;
+      if (new_password.length < 6 || new_password.length > 128) return toast('Password must be 6-128 characters');
+      if (new_password !== confirm_password) return toast('Passwords do not match');
+      setBtnLoading('updatePassBtn', true, 'Saving...');
+      try {
+        const res = await api('/api/set-password', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ new_password })
+        });
+        bumpSessionEpoch();
+        state.hasPassword = (res.user && typeof res.user.has_password === 'boolean') ? res.user.has_password : true;
+        document.getElementById('curPass').value = '';
+        document.getElementById('newPass').value = '';
+        document.getElementById('confirmPass').value = '';
+        syncAccountSettingsUI();
+        toast('Password set successfully');
+      } catch (err) {
+        toast(err.message || 'Failed to set password');
+      } finally {
+        setBtnLoading('updatePassBtn', false);
+      }
+    }
+
     async function changePassword() {
       const current_password = document.getElementById('curPass').value;
       const new_password = document.getElementById('newPass').value;
       const confirm_password = document.getElementById('confirmPass').value;
       if (!current_password || !new_password) return toast('Enter current and new password');
+      if (new_password.length < 6 || new_password.length > 128) return toast('Password must be 6-128 characters');
       if (new_password !== confirm_password) return toast('Passwords do not match');
       setBtnLoading('updatePassBtn', true, 'Updating...');
       try {
-        await api('/api/change-password', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ current_password, new_password }) });
+        const res = await api('/api/change-password', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ current_password, new_password }) });
+        bumpSessionEpoch();
+        state.hasPassword = (res.user && typeof res.user.has_password === 'boolean') ? res.user.has_password : true;
         document.getElementById('curPass').value = '';
         document.getElementById('newPass').value = '';
         document.getElementById('confirmPass').value = '';
+        syncAccountSettingsUI();
         toast('Password updated');
       } catch (err) {
         toast(err.message || 'Failed to update password');

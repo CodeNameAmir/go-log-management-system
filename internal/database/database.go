@@ -30,6 +30,7 @@ type Storer interface {
 	GetUserByUsername(ctx context.Context, username string) (models.User, error)
 	GetUserByID(ctx context.Context, id string) (models.User, error)
 	UpdatePassword(ctx context.Context, id, passwordHash string, clearMustChange bool) error
+	UpdateUsername(ctx context.Context, id, newUsername string) error
 
 	// Sessions
 	CreateSession(ctx context.Context, userID, tokenHash string, expiresAt time.Time) error
@@ -231,16 +232,14 @@ func (db *DB) migrate(ctx context.Context) error {
 					slog.Info("logs table has no legacy attachment columns; querying without them", "dialect", db.dialect)
 				}
 			}
-			var hasSessions, hasLBSessions, hasAPITokens, hasLBAPITokens bool
-			_ = db.conn.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM information_schema.tables WHERE table_schema='public' AND table_name='sessions')`).Scan(&hasSessions)
+			var hasLBSessions, hasLBAPITokens bool
 			_ = db.conn.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM information_schema.tables WHERE table_schema='public' AND table_name='lb_sessions')`).Scan(&hasLBSessions)
-			if !hasSessions && hasLBSessions {
+			if hasLBSessions {
 				db.sessionsTable = "lb_sessions"
 				slog.Info("using lb_sessions table", "dialect", db.dialect)
 			}
-			_ = db.conn.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM information_schema.tables WHERE table_schema='public' AND table_name='api_tokens')`).Scan(&hasAPITokens)
 			_ = db.conn.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM information_schema.tables WHERE table_schema='public' AND table_name='lb_api_tokens')`).Scan(&hasLBAPITokens)
-			if !hasAPITokens && hasLBAPITokens {
+			if hasLBAPITokens {
 				db.apiTokensTable = "lb_api_tokens"
 				slog.Info("using lb_api_tokens table", "dialect", db.dialect)
 			}
@@ -251,7 +250,9 @@ func (db *DB) migrate(ctx context.Context) error {
 			`CREATE TABLE IF NOT EXISTS public.users (
 				id uuid NOT NULL DEFAULT gen_random_uuid(),
 				username text NOT NULL UNIQUE,
+				email text UNIQUE,
 				password_hash text NOT NULL,
+				has_password boolean NOT NULL DEFAULT true,
 				created_at timestamp with time zone NOT NULL DEFAULT now(),
 				must_change_password boolean NOT NULL DEFAULT false,
 				CONSTRAINT users_pkey PRIMARY KEY (id)
@@ -317,13 +318,24 @@ func (db *DB) migrate(ctx context.Context) error {
 				CONSTRAINT sessions_pkey PRIMARY KEY (id),
 				CONSTRAINT sessions_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.users(id) ON DELETE CASCADE
 			)`,
+			`DO $$
+			BEGIN
+				IF EXISTS (
+					SELECT 1 FROM information_schema.columns
+					WHERE table_schema = 'public' AND table_name = 'lb_rate_limits' AND column_name = 'scope'
+				) THEN
+					DROP TABLE public.lb_rate_limits;
+				END IF;
+			END $$`,
 			`CREATE TABLE IF NOT EXISTS public.lb_rate_limits (
-				scope text NOT NULL,
-				key_hash text NOT NULL,
-				window_start timestamp with time zone NOT NULL DEFAULT now(),
-				attempts integer NOT NULL DEFAULT 1,
-				CONSTRAINT lb_rate_limits_pkey PRIMARY KEY (scope, key_hash)
+				bucket_key text NOT NULL,
+				attempt_count integer NOT NULL DEFAULT 1,
+				window_started_at timestamp with time zone NOT NULL DEFAULT now(),
+				blocked_until timestamp with time zone,
+				CONSTRAINT lb_rate_limits_pkey PRIMARY KEY (bucket_key)
 			)`,
+			`ALTER TABLE public.users ADD COLUMN IF NOT EXISTS has_password boolean NOT NULL DEFAULT true`,
+			`ALTER TABLE public.users ADD COLUMN IF NOT EXISTS email text`,
 		}
 		for _, s := range stmts {
 			if _, err := db.conn.ExecContext(ctx, s); err != nil {
@@ -342,7 +354,9 @@ func (db *DB) migrate(ctx context.Context) error {
 		`CREATE TABLE IF NOT EXISTS users (
 			id TEXT PRIMARY KEY,
 			username TEXT NOT NULL UNIQUE,
+			email TEXT,
 			password_hash TEXT NOT NULL,
+			has_password INTEGER NOT NULL DEFAULT 1,
 			created_at DATETIME NOT NULL,
 			must_change_password INTEGER NOT NULL DEFAULT 0
 		)`,
@@ -411,11 +425,10 @@ func (db *DB) migrate(ctx context.Context) error {
 			created_at DATETIME NOT NULL
 		)`,
 		`CREATE TABLE IF NOT EXISTS lb_rate_limits (
-			scope TEXT NOT NULL,
-			key_hash TEXT NOT NULL,
-			window_start DATETIME NOT NULL,
-			attempts INTEGER NOT NULL DEFAULT 1,
-			PRIMARY KEY (scope, key_hash)
+			bucket_key TEXT PRIMARY KEY,
+			attempt_count INTEGER NOT NULL DEFAULT 1,
+			window_started_at DATETIME NOT NULL,
+			blocked_until DATETIME
 		)`,
 		`CREATE INDEX IF NOT EXISTS idx_logs_user_created ON logs(user_id, pinned DESC, created_at DESC)`,
 		`CREATE INDEX IF NOT EXISTS idx_logs_category ON logs(category_id)`,
@@ -460,6 +473,20 @@ func (db *DB) archiveLegacySQLiteIfNeeded(ctx context.Context) error {
 	for _, tbl := range []string{"logs", "categories", "users", "attachments"} {
 		_, _ = db.conn.ExecContext(ctx, fmt.Sprintf(`ALTER TABLE %s RENAME TO %s_legacy_%s`, tbl, tbl, ts))
 	}
+	// Ensure SQLite users table has email and has_password columns on existing DBs.
+	_, _ = db.conn.ExecContext(ctx, `ALTER TABLE users ADD COLUMN email TEXT`)
+	_, _ = db.conn.ExecContext(ctx, `ALTER TABLE users ADD COLUMN has_password INTEGER NOT NULL DEFAULT 1`)
+	// Ensure SQLite lb_rate_limits uses canonical columns (drop/recreate ephemeral legacy table).
+	var legacyRL int
+	if err := db.conn.QueryRowContext(ctx, `SELECT COUNT(*) FROM pragma_table_info('lb_rate_limits') WHERE name = 'scope'`).Scan(&legacyRL); err == nil && legacyRL > 0 {
+		_, _ = db.conn.ExecContext(ctx, `DROP TABLE lb_rate_limits`)
+		_, _ = db.conn.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS lb_rate_limits (
+			bucket_key TEXT PRIMARY KEY,
+			attempt_count INTEGER NOT NULL DEFAULT 1,
+			window_started_at DATETIME NOT NULL,
+			blocked_until DATETIME
+		)`)
+	}
 	return nil
 }
 
@@ -470,10 +497,11 @@ func (db *DB) CreateUser(ctx context.Context, username, passwordHash string) (mo
 		ID:           uuid.NewString(),
 		Username:     strings.TrimSpace(username),
 		PasswordHash: passwordHash,
+		HasPassword:  true,
 		CreatedAt:    time.Now().UTC(),
 	}
 	_, err := db.exec(ctx,
-		`INSERT INTO users (id, username, password_hash, created_at, must_change_password) VALUES (?, ?, ?, ?, FALSE)`,
+		`INSERT INTO users (id, username, password_hash, has_password, created_at, must_change_password) VALUES (?, ?, ?, TRUE, ?, FALSE)`,
 		u.ID, u.Username, u.PasswordHash, u.CreatedAt,
 	)
 	if err != nil {
@@ -487,34 +515,60 @@ func (db *DB) CreateUser(ctx context.Context, username, passwordHash string) (mo
 
 func (db *DB) GetUserByUsername(ctx context.Context, username string) (models.User, error) {
 	var u models.User
+	var email sql.NullString
 	err := db.queryRow(ctx,
-		`SELECT id, username, password_hash, must_change_password, created_at FROM users WHERE username = ?`,
+		`SELECT id, username, email, password_hash, has_password, must_change_password, created_at FROM users WHERE username = ?`,
 		strings.TrimSpace(username),
-	).Scan(&u.ID, &u.Username, &u.PasswordHash, &u.MustChangePassword, &u.CreatedAt)
+	).Scan(&u.ID, &u.Username, &email, &u.PasswordHash, &u.HasPassword, &u.MustChangePassword, &u.CreatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return models.User{}, ErrNotFound
+	}
+	if email.Valid {
+		u.Email = email.String
 	}
 	return u, err
 }
 
 func (db *DB) GetUserByID(ctx context.Context, id string) (models.User, error) {
 	var u models.User
+	var email sql.NullString
 	err := db.queryRow(ctx,
-		`SELECT id, username, password_hash, must_change_password, created_at FROM users WHERE id = ?`,
+		`SELECT id, username, email, password_hash, has_password, must_change_password, created_at FROM users WHERE id = ?`,
 		id,
-	).Scan(&u.ID, &u.Username, &u.PasswordHash, &u.MustChangePassword, &u.CreatedAt)
+	).Scan(&u.ID, &u.Username, &email, &u.PasswordHash, &u.HasPassword, &u.MustChangePassword, &u.CreatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return models.User{}, ErrNotFound
+	}
+	if email.Valid {
+		u.Email = email.String
 	}
 	return u, err
 }
 
 func (db *DB) UpdatePassword(ctx context.Context, id, passwordHash string, clearMustChange bool) error {
 	res, err := db.exec(ctx,
-		`UPDATE users SET password_hash = ?, must_change_password = ? WHERE id = ?`,
+		`UPDATE users SET password_hash = ?, has_password = TRUE, must_change_password = ? WHERE id = ?`,
 		passwordHash, !clearMustChange, id,
 	)
 	if err != nil {
+		return err
+	}
+	n, _ := res.RowsAffected()
+	if n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+func (db *DB) UpdateUsername(ctx context.Context, id, newUsername string) error {
+	res, err := db.exec(ctx,
+		`UPDATE users SET username = ? WHERE id = ?`,
+		strings.ToLower(strings.TrimSpace(newUsername)), id,
+	)
+	if err != nil {
+		if isDuplicateErr(err) {
+			return ErrDuplicate
+		}
 		return err
 	}
 	n, _ := res.RowsAffected()
@@ -582,18 +636,20 @@ func (db *DB) PruneExpiredSessions(ctx context.Context) error {
 // ---- Rate Limits ----
 
 func (db *DB) CheckRateLimit(ctx context.Context, scope, keyHash string, maxAttempts int, window time.Duration) (bool, error) {
+	bucketKey := scope + ":" + keyHash
 	var windowStart time.Time
 	var attempts int
+	var blockedUntil sql.NullTime
 	err := db.queryRow(ctx,
-		`SELECT window_start, attempts FROM lb_rate_limits WHERE scope = ? AND key_hash = ?`,
-		scope, keyHash,
-	).Scan(&windowStart, &attempts)
+		`SELECT window_started_at, attempt_count, blocked_until FROM lb_rate_limits WHERE bucket_key = ?`,
+		bucketKey,
+	).Scan(&windowStart, &attempts, &blockedUntil)
 	now := time.Now().UTC()
 
 	if errors.Is(err, sql.ErrNoRows) {
 		_, insErr := db.exec(ctx,
-			`INSERT INTO lb_rate_limits (scope, key_hash, window_start, attempts) VALUES (?, ?, ?, 1)`,
-			scope, keyHash, now,
+			`INSERT INTO lb_rate_limits (bucket_key, attempt_count, window_started_at, blocked_until) VALUES (?, 1, ?, NULL)`,
+			bucketKey, now,
 		)
 		return true, insErr
 	}
@@ -601,27 +657,37 @@ func (db *DB) CheckRateLimit(ctx context.Context, scope, keyHash string, maxAtte
 		return true, err
 	}
 
+	if blockedUntil.Valid && now.Before(blockedUntil.Time) {
+		return false, nil
+	}
+
 	if now.Sub(windowStart) > window {
 		_, updErr := db.exec(ctx,
-			`UPDATE lb_rate_limits SET window_start = ?, attempts = 1 WHERE scope = ? AND key_hash = ?`,
-			now, scope, keyHash,
+			`UPDATE lb_rate_limits SET window_started_at = ?, attempt_count = 1, blocked_until = NULL WHERE bucket_key = ?`,
+			now, bucketKey,
 		)
 		return true, updErr
 	}
 
 	if attempts >= maxAttempts {
+		until := now.Add(window)
+		_, _ = db.exec(ctx,
+			`UPDATE lb_rate_limits SET blocked_until = ? WHERE bucket_key = ?`,
+			until, bucketKey,
+		)
 		return false, nil
 	}
 
 	_, updErr := db.exec(ctx,
-		`UPDATE lb_rate_limits SET attempts = attempts + 1 WHERE scope = ? AND key_hash = ?`,
-		scope, keyHash,
+		`UPDATE lb_rate_limits SET attempt_count = attempt_count + 1 WHERE bucket_key = ?`,
+		bucketKey,
 	)
 	return true, updErr
 }
 
 func (db *DB) ResetRateLimit(ctx context.Context, scope, keyHash string) error {
-	_, err := db.exec(ctx, `DELETE FROM lb_rate_limits WHERE scope = ? AND key_hash = ?`, scope, keyHash)
+	bucketKey := scope + ":" + keyHash
+	_, err := db.exec(ctx, `DELETE FROM lb_rate_limits WHERE bucket_key = ?`, bucketKey)
 	return err
 }
 

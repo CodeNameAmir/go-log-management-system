@@ -182,9 +182,13 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("POST /api/auth/login/google", s.handleGoogleLogin)
 	s.mux.HandleFunc("POST /api/verify-email", s.handleVerifyEmail)
 	s.mux.HandleFunc("POST /api/resend-otp", s.handleResendOTP)
+	s.mux.HandleFunc("POST /api/auth/request-password-reset", s.handleRequestPasswordReset)
+	s.mux.HandleFunc("POST /api/auth/reset-password", s.handleResetPassword)
 	s.mux.HandleFunc("POST /api/logout", s.handleLogout)
 	s.mux.HandleFunc("GET /api/me", s.RequireAuth(s.handleMe))
 	s.mux.HandleFunc("POST /api/change-password", s.RequireAuth(s.handleChangePassword))
+	s.mux.HandleFunc("POST /api/set-password", s.RequireAuth(s.handleSetPassword))
+	s.mux.HandleFunc("POST /api/change-username", s.RequireAuth(s.handleChangeUsername))
 
 	// Public config
 	s.mux.HandleFunc("GET /api/config", s.handleConfig)
@@ -406,7 +410,13 @@ func (s *Server) handleBootstrap(w http.ResponseWriter, r *http.Request) {
 		go func() { defer wg.Done(); w, e := rpc.client.GetWorkspace(ctx, rpc.token, 1, 20); ws = w; recordErr(e) }()
 		wg.Wait()
 		if firstErr == nil {
-			user = models.User{ID: u.ID, Username: u.Username, MustChangePassword: u.MustChangePassword}
+			user = models.User{
+				ID:                 u.ID,
+				Username:           u.Username,
+				Email:              u.Email,
+				HasPassword:        u.hasPasswordOrDefault(),
+				MustChangePassword: u.MustChangePassword,
+			}
 			cats = make([]models.Category, 0, len(ws.Categories))
 			for _, c := range ws.Categories {
 				cats = append(cats, models.Category{
@@ -494,6 +504,8 @@ func (s *Server) handleBootstrap(w http.ResponseWriter, r *http.Request) {
 		"user": map[string]any{
 			"id":                   user.ID,
 			"username":             user.Username,
+			"email":                user.Email,
+			"has_password":         user.HasPassword,
 			"must_change_password": user.MustChangePassword,
 			"dialect":              db.Dialect(),
 		},

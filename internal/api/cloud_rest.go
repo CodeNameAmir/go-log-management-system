@@ -18,7 +18,16 @@ import (
 type cloudUserDTO struct {
 	ID                 string `json:"id"`
 	Username           string `json:"username"`
+	Email              string `json:"email"`
 	MustChangePassword bool   `json:"must_change_password"`
+	HasPassword        *bool  `json:"has_password"`
+}
+
+func (u cloudUserDTO) hasPasswordOrDefault() bool {
+	if u.HasPassword == nil {
+		return true
+	}
+	return *u.HasPassword
 }
 
 type cloudCategoryDTO struct {
@@ -110,6 +119,13 @@ type cloudChangePasswordResp struct {
 	User  *cloudUserDTO `json:"user"`
 }
 
+type cloudChangeUsernameResp struct {
+	OK      bool          `json:"ok"`
+	Code    string        `json:"code"`
+	Message string        `json:"message"`
+	User    *cloudUserDTO `json:"user"`
+}
+
 func parseCloudTime(raw string) time.Time {
 	s := strings.TrimSpace(raw)
 	if s == "" {
@@ -181,6 +197,24 @@ func (c *SupabaseClient) ChangePassword(ctx context.Context, token, currentPassw
 	return res, err
 }
 
+func (c *SupabaseClient) SetPassword(ctx context.Context, token, newPassword string) (cloudChangePasswordResp, error) {
+	var res cloudChangePasswordResp
+	err := c.callRPC(ctx, "lb_set_password", c.publicKey(), map[string]any{
+		"p_token":        token,
+		"p_new_password": newPassword,
+	}, &res)
+	return res, err
+}
+
+func (c *SupabaseClient) ChangeUsername(ctx context.Context, token, newUsername string) (cloudChangeUsernameResp, error) {
+	var res cloudChangeUsernameResp
+	err := c.callRPC(ctx, "lb_change_username", c.publicKey(), map[string]any{
+		"p_token":        token,
+		"p_new_username": newUsername,
+	}, &res)
+	return res, err
+}
+
 func (c *SupabaseClient) GetWorkspace(ctx context.Context, token string, page, pageSize int) (cloudWorkspaceDTO, error) {
 	if page <= 0 {
 		page = 1
@@ -245,12 +279,18 @@ func (s *cloudRPCStore) GetUserByID(ctx context.Context, _ string) (models.User,
 	return models.User{
 		ID:                 u.ID,
 		Username:           u.Username,
+		Email:              u.Email,
+		HasPassword:        u.hasPasswordOrDefault(),
 		MustChangePassword: u.MustChangePassword,
 	}, nil
 }
 
 func (s *cloudRPCStore) UpdatePassword(context.Context, string, string, bool) error {
 	return errors.New("use /api/change-password in cloud REST mode")
+}
+
+func (s *cloudRPCStore) UpdateUsername(context.Context, string, string) error {
+	return errors.New("use /api/change-username in cloud REST mode")
 }
 
 func (s *cloudRPCStore) CreateSession(context.Context, string, string, time.Time) error {
@@ -837,26 +877,37 @@ func (s *cloudRPCStore) TouchAPIToken(context.Context, string) error { return ni
 
 // cloudRPCFor returns a request-scoped cloudRPCStore when the session is in cloud mode
 // and no direct PostgreSQL database connection is configured.
-func (s *Server) cloudRPCFor(r *http.Request) (*cloudRPCStore, bool) {
+// cloudAuthRPCFor returns the active cloud provider's RPC client, provider name, and raw session
+// token whenever the request uses a cloud backend ("postgres" cookie) and the provider client is
+// enabled — regardless of whether a direct DATABASE_URL connection is also configured.
+func (s *Server) cloudAuthRPCFor(r *http.Request) (*SupabaseClient, string, string, bool) {
 	c, err := r.Cookie(dbTypeKey)
 	if err != nil || c.Value != "postgres" {
-		return nil, false
-	}
-	if s.remoteDBFor(r) != nil {
-		return nil, false
+		return nil, "", "", false
 	}
 	provider := s.requestCloudProvider(r)
 	client, resolvedProvider := s.authClientFor(provider)
 	if client == nil || !client.Enabled() {
-		return nil, false
+		return nil, "", "", false
 	}
 	sessCookie, err := r.Cookie(sessionCookieName(resolvedProvider))
 	if err != nil || strings.TrimSpace(sessCookie.Value) == "" {
+		return nil, "", "", false
+	}
+	return client, resolvedProvider, strings.TrimSpace(sessCookie.Value), true
+}
+
+func (s *Server) cloudRPCFor(r *http.Request) (*cloudRPCStore, bool) {
+	if s.remoteDBFor(r) != nil {
+		return nil, false
+	}
+	client, _, token, ok := s.cloudAuthRPCFor(r)
+	if !ok {
 		return nil, false
 	}
 	return &cloudRPCStore{
 		client: client,
-		token:  strings.TrimSpace(sessCookie.Value),
+		token:  token,
 	}, true
 }
 
