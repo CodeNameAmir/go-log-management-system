@@ -16,3 +16,21 @@ Description: LogBook - Log Management System
  A lightweight Go log management server with web UI and system tray integration.
 License: MIT
 
+Package: logbook
+Version: 2.4.0
+Architecture: amd64
+Maintainer: Amir <codenameamir@users.noreply.github.com>
+Installed-Size: 14669
+Depends: libgtk-3-0, libayatana-appindicator3-1
+Filename: pool/main/logbook_2.4.0_amd64.deb
+Size: 5731388
+MD5sum: 8c4587db70abb1cdecb9126a03442b13
+SHA1: 0c6a76d1464cd2b1158c816e242b7bf48dca8c28
+SHA256: 8194f00862699695b53642751764f024a718764083752789b2e72b36c15e8d5e
+Section: utils
+Priority: optional
+Homepage: https://github.com/CodeNameAmir/go-log-management-system
+Description: LogBook - Log Management System
+ A lightweight Go log management server with web UI and system tray integration.
+License: MIT
+
