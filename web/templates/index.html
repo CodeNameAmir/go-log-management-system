@@ -2281,7 +2281,49 @@
       return dt.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
     }
 
+    const sessionEpochByProvider = { local: 0, supabase: 0, arianet: 0 };
+
+    function getActiveProviderKey() {
+      try {
+        const m = (localStorage.getItem('lb_auth_mode') || '').toLowerCase();
+        if (m === 'arianet' || m === 'supabase' || m === 'local') return m;
+        if (localStorage.getItem('lb_db_type') === 'local') return 'local';
+      } catch {}
+      return 'supabase';
+    }
+
+    function getSessionEpoch(provider) {
+      const k = provider || getActiveProviderKey();
+      return sessionEpochByProvider[k] || 0;
+    }
+
+    function bumpSessionEpoch(provider) {
+      const k = provider || getActiveProviderKey();
+      sessionEpochByProvider[k] = (sessionEpochByProvider[k] || 0) + 1;
+      return sessionEpochByProvider[k];
+    }
+
+    function cleanAuthErrorMessage(raw) {
+      const s = String(raw == null ? '' : raw).replace(/\r\n/g, '\n');
+      const lines = s.split('\n')
+        .map(l => l.trim())
+        .filter(l => l && !/^(url|headers|code|hint|details)\s*:/i.test(l))
+        .map(l => l.replace(/(?:^|[\s;|,(]+)(url|headers|code|hint|details)\s*:\s*.*$/i, '').trim())
+        .filter(Boolean);
+      const out = lines.join(' ').replace(/^[.;|\-\s]+|[.;|\-\s]+$/g, '').trim();
+      return out || 'Unauthorized';
+    }
+
+    function formatRejectedSessionReason(provider, source, detail) {
+      const p = provider === 'arianet' ? 'Arianet' : (provider === 'local' ? 'Local' : 'Supabase');
+      const src = String(source || 'session').trim();
+      return `Session rejected by ${p} (${src}): ${cleanAuthErrorMessage(detail)}`;
+    }
+
     async function api(url, opts = {}) {
+      const reqProvider = getActiveProviderKey();
+      const reqEpoch = getSessionEpoch(reqProvider);
+      const reqScope = (localStorage.getItem('lb_login_scope') || '');
       let res;
       try {
         res = await fetch(url, opts);
@@ -2292,7 +2334,28 @@
       }
       state.apiOnline = true;
       updateDbSourceBadge();
-      if (res.status === 401) { window.location.href = '/login'; throw new Error('Unauthorized'); }
+      if (res.status === 401) {
+        const curProvider = getActiveProviderKey();
+        const curEpoch = getSessionEpoch(curProvider);
+        const curScope = (localStorage.getItem('lb_login_scope') || '');
+        if (curProvider === reqProvider && curEpoch === reqEpoch && curScope === reqScope) {
+          const rawErrText = await res.text().catch(() => '');
+          let detail = 'Session expired or invalid';
+          if (rawErrText) {
+            try {
+              const parsed = JSON.parse(rawErrText);
+              detail = parsed.error || parsed.message || detail;
+            } catch {
+              detail = rawErrText;
+            }
+          }
+          try {
+            sessionStorage.setItem('lb_session_rejected', formatRejectedSessionReason(reqProvider, url, detail));
+          } catch {}
+          window.location.href = '/login';
+        }
+        throw new Error('Unauthorized');
+      }
       const rawText = await res.text().catch(() => '');
       let data = {};
       if (rawText) {
@@ -2302,13 +2365,13 @@
         } catch {}
       }
       if (!res.ok) {
-        const msg = (data.error || data.message || '').toString().trim();
-        if (msg) throw new Error(msg);
+        const msg = cleanAuthErrorMessage((data.error || data.message || '').toString().trim());
+        if (data.error || data.message) throw new Error(msg);
         const ct = (res.headers.get('content-type') || '').toLowerCase();
         if (ct.includes('text/plain')) {
           const clean = rawText.trim();
           if (clean && clean.length <= 200 && !/[<>]/.test(clean) && !/\bat\s+\S+\(/.test(clean)) {
-            throw new Error(clean);
+            throw new Error(cleanAuthErrorMessage(clean));
           }
         }
         throw new Error(`Request failed (HTTP ${res.status})`);
@@ -3773,7 +3836,9 @@
       }
     }
     async function logout() {
+      bumpSessionEpoch();
       clearWorkspaceCaches();
+      try { sessionStorage.removeItem('lb_session_rejected'); } catch {}
       await api('/api/logout', { method: 'POST' });
       window.location.href = '/login';
     }

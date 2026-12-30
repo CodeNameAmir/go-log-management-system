@@ -20,13 +20,13 @@ jobs:
           - os: windows-latest
             goos: windows
             goarch: amd64
-            artifact_name: go-log-management-system-windows-amd64.exe
-            archive_name: go-log-management-system-windows-amd64.zip
+            portable_binary: logbook-portable-windows-amd64.exe
+            portable_archive: logbook-portable-windows-amd64.zip
           - os: ubuntu-latest
             goos: linux
             goarch: amd64
-            artifact_name: go-log-management-system-linux-amd64
-            archive_name: go-log-management-system-linux-amd64.tar.gz
+            portable_binary: logbook-portable-linux-amd64
+            portable_archive: logbook-portable-linux-amd64.tar.gz
 
     steps:
       - name: Checkout repository
@@ -82,30 +82,68 @@ jobs:
           if [ "${{ matrix.goos }}" = "windows" ]; then
             LDFLAGS="${LDFLAGS} -H=windowsgui"
           fi
-          go build -trimpath -ldflags "${LDFLAGS}" -o "dist/${{ matrix.artifact_name }}" .
+          go build -trimpath -ldflags "${LDFLAGS}" -o "dist/${{ matrix.portable_binary }}" .
           if [ "${{ matrix.goos }}" != "windows" ]; then
-            "./dist/${{ matrix.artifact_name }}" -version
+            "./dist/${{ matrix.portable_binary }}" -version
           fi
 
-      - name: Package Windows archive
+      - name: Package Windows portable archive
         if: matrix.goos == 'windows'
         shell: pwsh
         run: |
-          Compress-Archive -Path "dist/${{ matrix.artifact_name }}" -DestinationPath "dist/${{ matrix.archive_name }}" -Force
+          Compress-Archive -Path "dist/${{ matrix.portable_binary }}" -DestinationPath "dist/${{ matrix.portable_archive }}" -Force
 
-      - name: Package Linux archive
+      - name: Build Windows installer (Inno Setup)
+        if: matrix.goos == 'windows'
+        shell: pwsh
+        run: |
+          $iscc = Get-Command iscc -ErrorAction SilentlyContinue
+          if (-not $iscc) {
+            $defaultPath = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+            if (Test-Path $defaultPath) {
+              $isccPath = $defaultPath
+            } else {
+              choco install innosetup -y --no-progress
+              $isccPath = $defaultPath
+            }
+          } else {
+            $isccPath = $iscc.Source
+          }
+          $version = "${{ github.ref_name }}".TrimStart('v')
+          & $isccPath "/DAppVersion=$version" "/DBinaryPath=..\..\dist\${{ matrix.portable_binary }}" "/DOutputDir=..\..\dist" "packaging\windows\logbook.iss"
+
+      - name: Package Linux portable archive
         if: matrix.goos == 'linux'
         shell: bash
         run: |
-          tar -C dist -czf "dist/${{ matrix.archive_name }}" "${{ matrix.artifact_name }}"
+          tar -C dist -czf "dist/${{ matrix.portable_archive }}" "${{ matrix.portable_binary }}"
+
+      - name: Build Debian package (.deb)
+        if: matrix.goos == 'linux'
+        shell: bash
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          NFPM_VERSION="2.41.3"
+          curl -fsSL "https://github.com/goreleaser/nfpm/releases/download/v${NFPM_VERSION}/nfpm_${NFPM_VERSION}_Linux_x86_64.tar.gz" | tar -xz -C /tmp nfpm
+          VERSION="${VERSION}" /tmp/nfpm pkg --packager deb --config packaging/nfpm.yaml --target "dist/logbook_${VERSION}_amd64.deb"
+          dpkg-deb --info "dist/logbook_${VERSION}_amd64.deb"
+
+      - name: Build AppImage
+        if: matrix.goos == 'linux'
+        shell: bash
+        env:
+          APPIMAGE_EXTRACT_AND_RUN: "1"
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          curl -fsSL -o /tmp/appimagetool "https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage"
+          chmod +x /tmp/appimagetool
+          APPIMAGETOOL=/tmp/appimagetool ./packaging/linux/build-appimage.sh "${VERSION}" "dist/${{ matrix.portable_binary }}" "dist/logbook-${VERSION}-linux-amd64.AppImage"
 
       - name: Upload build artifacts
         uses: actions/upload-artifact@v4
         with:
           name: release-${{ matrix.goos }}-${{ matrix.goarch }}
-          path: |
-            dist/${{ matrix.artifact_name }}
-            dist/${{ matrix.archive_name }}
+          path: dist/*
           if-no-files-found: error
 
   release:
@@ -122,6 +160,12 @@ jobs:
           path: dist
           merge-multiple: true
 
+      - name: Generate SHA256SUMS.txt
+        run: |
+          cd dist
+          sha256sum * > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
       - name: Create GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -130,3 +174,143 @@ jobs:
             --repo "${GITHUB_REPOSITORY}" \
             --title "${GITHUB_REF_NAME}" \
             --generate-notes
+
+  apt-repo:
+    name: Publish APT Repository (gh-pages)
+    needs: release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Download build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Install APT packaging tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y dpkg-dev apt-utils gnupg
+
+      - name: Prepare gh-pages branch
+        run: |
+          git config --global user.name "github-actions[bot]"
+          git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if git ls-remote --exit-code --heads "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" gh-pages >/dev/null 2>&1; then
+            git clone --branch gh-pages --single-branch "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" gh-pages
+          else
+            mkdir gh-pages
+            cd gh-pages
+            git init -b gh-pages
+            git remote add origin "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git"
+            cd ..
+          fi
+
+      - name: Update APT repository metadata
+        env:
+          APT_GPG_PRIVATE_KEY: ${{ secrets.APT_GPG_PRIVATE_KEY }}
+          APT_GPG_PASSPHRASE: ${{ secrets.APT_GPG_PASSPHRASE }}
+        run: |
+          set -euo pipefail
+          mkdir -p gh-pages/apt/pool/main
+          mkdir -p gh-pages/apt/dists/stable/main/binary-amd64
+
+          cp dist/*.deb gh-pages/apt/pool/main/
+
+          cd gh-pages/apt
+          dpkg-scanpackages --multiversion pool/main > dists/stable/main/binary-amd64/Packages
+          gzip -9 -k -f dists/stable/main/binary-amd64/Packages
+
+          cd dists/stable
+          apt-ftparchive \
+            -o APT::FTPArchive::Release::Origin="LogBook" \
+            -o APT::FTPArchive::Release::Label="LogBook" \
+            -o APT::FTPArchive::Release::Suite="stable" \
+            -o APT::FTPArchive::Release::Codename="stable" \
+            -o APT::FTPArchive::Release::Architectures="amd64" \
+            -o APT::FTPArchive::Release::Components="main" \
+            -o APT::FTPArchive::Release::Description="APT repository for LogBook" \
+            release . > Release
+
+          if [ -n "${APT_GPG_PRIVATE_KEY:-}" ]; then
+            echo "${APT_GPG_PRIVATE_KEY}" | gpg --batch --import
+            KEY_FPR=$(gpg --list-secret-keys --with-colons | awk -F: '/^fpr:/ {print $10; exit}')
+            PASSPHRASE_ARGS=()
+            if [ -n "${APT_GPG_PASSPHRASE:-}" ]; then
+              PASSPHRASE_ARGS=(--pinentry-mode loopback --passphrase "${APT_GPG_PASSPHRASE}")
+            fi
+            gpg --batch --yes "${PASSPHRASE_ARGS[@]}" --default-key "${KEY_FPR}" -abs -o Release.gpg Release
+            gpg --batch --yes "${PASSPHRASE_ARGS[@]}" --default-key "${KEY_FPR}" --clearsign -o InRelease Release
+            gpg --batch --yes --export "${KEY_FPR}" > ../../key.gpg
+            echo "Signed APT repository with GPG key ${KEY_FPR}."
+          else
+            echo "::warning::APT_GPG_PRIVATE_KEY secret not set; APT repository published unsigned."
+          fi
+
+      - name: Commit and push gh-pages
+        run: |
+          cd gh-pages
+          touch .nojekyll
+          git add -A
+          if git diff --cached --quiet; then
+            echo "No APT repository changes to commit."
+            exit 0
+          fi
+          git commit -m "apt: publish logbook ${GITHUB_REF_NAME}"
+          git push origin gh-pages
+
+  aur:
+    name: Update AUR (logbook-bin)
+    needs: release
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Push updated PKGBUILD to AUR
+        env:
+          AUR_SSH_PRIVATE_KEY: ${{ secrets.AUR_SSH_PRIVATE_KEY }}
+          AUR_GIT_NAME: ${{ secrets.AUR_GIT_NAME }}
+          AUR_GIT_EMAIL: ${{ secrets.AUR_GIT_EMAIL }}
+        run: |
+          set -euo pipefail
+          if [ -z "${AUR_SSH_PRIVATE_KEY:-}" ]; then
+            echo "AUR_SSH_PRIVATE_KEY secret is not configured; skipping AUR publish."
+            exit 0
+          fi
+
+          VERSION="${GITHUB_REF_NAME#v}"
+          TARBALL_SHA="$(sha256sum dist/logbook-portable-linux-amd64.tar.gz | awk '{print $1}')"
+          DESKTOP_SHA="$(sha256sum packaging/linux/logbook.desktop | awk '{print $1}')"
+          ICON_SHA="$(sha256sum web/static/logo.png | awk '{print $1}')"
+
+          ./packaging/aur/update-aur.sh "${VERSION}" "${TARBALL_SHA}" "${DESKTOP_SHA}" "${ICON_SHA}" packaging/aur
+
+          mkdir -p ~/.ssh
+          printf '%s\n' "${AUR_SSH_PRIVATE_KEY}" > ~/.ssh/aur
+          chmod 600 ~/.ssh/aur
+          ssh-keyscan -H aur.archlinux.org >> ~/.ssh/known_hosts 2>/dev/null
+
+          export GIT_SSH_COMMAND="ssh -i ~/.ssh/aur -o IdentitiesOnly=yes"
+          git config --global user.name "${AUR_GIT_NAME:-CodeNameAmir}"
+          git config --global user.email "${AUR_GIT_EMAIL:-codenameamir@users.noreply.github.com}"
+
+          git clone ssh://aur@aur.archlinux.org/logbook-bin.git aur-repo
+          cp packaging/aur/PKGBUILD packaging/aur/.SRCINFO aur-repo/
+          cd aur-repo
+          git add PKGBUILD .SRCINFO
+          if git diff --cached --quiet; then
+            echo "AUR package already up to date."
+            exit 0
+          fi
+          git commit -m "logbook-bin ${VERSION}"
+          git push origin master

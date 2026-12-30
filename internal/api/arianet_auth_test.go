@@ -239,7 +239,7 @@ func TestArianetFullSignupTurnstileResendOTPAndLoginFlow(t *testing.T) {
 	}
 	var gotCookie string
 	for _, c := range rec.Result().Cookies() {
-		if c.Name == sessionKey {
+		if c.Name == sessionKeyArianet {
 			gotCookie = c.Value
 		}
 	}

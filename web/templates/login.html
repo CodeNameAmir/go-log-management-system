@@ -281,6 +281,83 @@
       line-height: 1.4;
     }
 
+    .remember-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      margin: 4px 0 14px;
+      font-size: 0.82rem;
+      color: var(--text-muted);
+      cursor: pointer;
+      user-select: none;
+    }
+    .remember-row input[type="checkbox"] {
+      width: 15px;
+      height: 15px;
+      accent-color: var(--primary);
+      cursor: pointer;
+      flex-shrink: 0;
+    }
+
+    .google-section {
+      margin-top: 14px;
+    }
+    .auth-divider {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      margin: 12px 0;
+      font-size: 0.76rem;
+      color: var(--text-dim);
+    }
+    .auth-divider::before,
+    .auth-divider::after {
+      content: "";
+      flex: 1;
+      height: 1px;
+      background: var(--border);
+    }
+    .google-btn-wrap {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      width: 100%;
+      min-height: 44px;
+      color-scheme: light;
+      background: transparent;
+      border-radius: 6px;
+      overflow: hidden;
+    }
+    .google-btn-wrap iframe {
+      color-scheme: light !important;
+      background: transparent !important;
+    }
+    .google-origin-hint {
+      background: rgba(245, 158, 11, 0.1);
+      border: 1px solid rgba(245, 158, 11, 0.35);
+      color: var(--text);
+      padding: 10px 12px;
+      border-radius: 8px;
+      font-size: 0.78rem;
+      line-height: 1.5;
+    }
+    .google-loading {
+      margin-top: 8px;
+      text-align: center;
+      font-size: 0.8rem;
+      color: var(--text-muted);
+    }
+    .google-error {
+      margin-top: 8px;
+      background: var(--danger-bg);
+      border: 1px solid rgba(239, 68, 68, 0.35);
+      color: var(--danger);
+      padding: 8px 10px;
+      border-radius: 8px;
+      font-size: 0.78rem;
+      line-height: 1.45;
+    }
+
     .footer {
       display: flex;
       align-items: center;
@@ -380,10 +457,23 @@
           <div id="signupTurnstile"></div>
         </div>
 
+        <label class="remember-row" id="rememberRow" for="rememberMe">
+          <input type="checkbox" id="rememberMe" name="rememberMe" checked>
+          <span data-i18n="rememberMe">Remember me (30 days)</span>
+        </label>
+
         <button type="submit" class="submit-btn" id="submitBtn">
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="11" x="3" y="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
           <span id="submitLabel" data-i18n="signin">Sign In</span>
         </button>
+
+        <div class="google-section" id="googleSection" style="display:none">
+          <div class="auth-divider"><span data-i18n="orContinueWith">or</span></div>
+          <div class="google-origin-hint" id="googleOriginHint" style="display:none"></div>
+          <div class="google-btn-wrap" id="googleBtnWrap"></div>
+          <div class="google-loading" id="googleLoading" style="display:none" data-i18n="googleSigningIn">Signing in with Google…</div>
+          <div class="google-error" id="googleError" style="display:none"></div>
+        </div>
       </form>
 
       <form id="verifyForm" style="display:none" autocomplete="off">
@@ -492,7 +582,13 @@
         dark: 'Dark',
         dbLocal: 'Local',
         dbSupabase: 'Supabase',
-        dbArianet: 'Arianet'
+        dbArianet: 'Arianet',
+        rememberMe: 'Remember me (30 days)',
+        orContinueWith: 'or',
+        googleSigningIn: 'Signing in with Google…',
+        googleHttpOriginHint: 'Google Sign-In is blocked on plain-HTTP IP origins (origin_mismatch). Open this app via http://localhost or https:// instead.',
+        googleLoadError: 'Could not load Google Sign-In. Check your connection or ad blocker.',
+        googleFailed: 'Google sign-in failed.'
       },
       fa: {
         brand: 'دفترچه لاگ',
@@ -532,7 +628,13 @@
         dark: 'تیره',
         dbLocal: 'لوکال',
         dbSupabase: 'Supabase',
-        dbArianet: 'Arianet'
+        dbArianet: 'Arianet',
+        rememberMe: 'مرا به خاطر بسپار (۳۰ روز)',
+        orContinueWith: 'یا',
+        googleSigningIn: 'در حال ورود با گوگل…',
+        googleHttpOriginHint: 'ورود با گوگل در آدرس‌های IP با HTTP ساده مسدود می‌شود (origin_mismatch). لطفاً از http://localhost یا https:// استفاده کنید.',
+        googleLoadError: 'بارگذاری ورود با گوگل انجام نشد. اتصال اینترنت یا مسدودکننده تبلیغات را بررسی کنید.',
+        googleFailed: 'ورود با گوگل ناموفق بود.'
       }
     };
 
@@ -558,10 +660,259 @@
     let supabaseAuthEnabled = false;
     let turnstileEnabled = false;
     let turnstileSiteKey = '';
+    let googleWebClientID = '';
+    let googleScriptPromise = null;
+    let googleResizeObserver = null;
+    let googleLastMountKey = '';
+    let googleLastWidth = 0;
+    let googleAuthInFlight = false;
+    let sessionEpochByProvider = { local: 0, supabase: 0, arianet: 0 };
     let signupTurnstileId = null;
     let resendTurnstileId = null;
     // Held strictly in JS memory for auto-login right after email verification; never persisted.
     let pendingAutoLogin = null;
+
+    function bumpSessionEpoch(mode) {
+      const m = mode || selectedMode;
+      sessionEpochByProvider[m] = (sessionEpochByProvider[m] || 0) + 1;
+      return sessionEpochByProvider[m];
+    }
+
+    function cleanErrorMessage(raw) {
+      const s = String(raw == null ? '' : raw).replace(/\r\n/g, '\n');
+      const lines = s.split('\n')
+        .map(l => l.trim())
+        .filter(l => l && !/^(url|headers|code|hint|details)\s*:/i.test(l))
+        .map(l => l.replace(/(?:^|[\s;|,(]+)(url|headers|code|hint|details)\s*:\s*.*$/i, '').trim())
+        .filter(Boolean);
+      const out = lines.join(' ').replace(/^[.;|\-\s]+|[.;|\-\s]+$/g, '').trim();
+      return out || 'Request failed';
+    }
+
+    function formatProviderNetworkError(mode, err) {
+      const prov = providerDisplayName(mode);
+      const msg = (err && err.message) ? String(err.message) : '';
+      if (/failed to fetch|networkerror|load failed|cors/i.test(msg)) {
+        return `Unable to reach ${prov}. Check your connectivity or ensure this site origin is listed in ALLOWED_ORIGINS on ${prov}'s public-auth function.`;
+      }
+      return cleanErrorMessage(msg || `Unable to reach ${prov}.`);
+    }
+
+    function clearRejectedSessionNotice() {
+      try { sessionStorage.removeItem('lb_session_rejected'); } catch {}
+      const errBox = document.getElementById('errBox');
+      if (errBox && errBox.dataset.rejectedNotice === 'true') {
+        errBox.textContent = '';
+        errBox.classList.remove('show');
+        delete errBox.dataset.rejectedNotice;
+      }
+    }
+
+    function showRejectedSessionNotice() {
+      let msg = '';
+      try { msg = sessionStorage.getItem('lb_session_rejected') || ''; } catch {}
+      if (!msg) return;
+      const errBox = document.getElementById('errBox');
+      if (!errBox) return;
+      errBox.textContent = msg;
+      errBox.dataset.rejectedNotice = 'true';
+      errBox.classList.add('show');
+    }
+
+    function isUnsupportedGoogleHttpOrigin(protocol, hostname) {
+      const proto = String(protocol != null ? protocol : window.location.protocol).toLowerCase();
+      if (proto !== 'http:') return false;
+      const host = String(hostname != null ? hostname : window.location.hostname).trim().toLowerCase();
+      if (!host || host === 'localhost' || host === '::1' || host === '[::1]') return false;
+      const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
+      if (!m) return false;
+      const a = Number(m[1]), b = Number(m[2]), c = Number(m[3]), d = Number(m[4]);
+      if ([a, b, c, d].some(n => n < 0 || n > 255)) return false;
+      if (a === 127) return false; // loopback IPv4 is allowed
+      return true;
+    }
+
+    function loadGoogleIdentityScript() {
+      if (window.google && window.google.accounts && window.google.accounts.id) {
+        return Promise.resolve();
+      }
+      if (googleScriptPromise) return googleScriptPromise;
+      googleScriptPromise = new Promise((resolve, reject) => {
+        let existing = document.getElementById('google-gsi-client') || document.querySelector('script[src="https://accounts.google.com/gsi/client"]');
+        if (existing) {
+          if (window.google && window.google.accounts && window.google.accounts.id) {
+            resolve();
+            return;
+          }
+          existing.addEventListener('load', () => resolve(), { once: true });
+          existing.addEventListener('error', () => { googleScriptPromise = null; reject(new Error('Failed to load Google script')); }, { once: true });
+          return;
+        }
+        const s = document.createElement('script');
+        s.id = 'google-gsi-client';
+        s.src = 'https://accounts.google.com/gsi/client';
+        s.async = true;
+        s.defer = true;
+        s.addEventListener('load', () => resolve(), { once: true });
+        s.addEventListener('error', () => { googleScriptPromise = null; reject(new Error('Failed to load Google script')); }, { once: true });
+        document.head.appendChild(s);
+      });
+      return googleScriptPromise;
+    }
+
+    function enforceGoogleIframeColorScheme(wrap) {
+      if (!wrap) return;
+      wrap.style.colorScheme = 'light';
+      wrap.style.background = 'transparent';
+      const apply = () => {
+        wrap.querySelectorAll('iframe').forEach(iframe => {
+          iframe.style.colorScheme = 'light';
+          iframe.style.background = 'transparent';
+        });
+      };
+      apply();
+      const obs = new MutationObserver(() => apply());
+      obs.observe(wrap, { childList: true, subtree: true });
+      setTimeout(() => obs.disconnect(), 4000);
+    }
+
+    function clampedGoogleButtonWidth(el) {
+      const w = el ? Math.floor(el.getBoundingClientRect().width) : 320;
+      if (!w || Number.isNaN(w)) return 320;
+      return Math.max(200, Math.min(400, w));
+    }
+
+    function setGoogleError(msg) {
+      const errEl = document.getElementById('googleError');
+      if (!errEl) return;
+      if (!msg) {
+        errEl.textContent = '';
+        errEl.style.display = 'none';
+        return;
+      }
+      errEl.textContent = cleanErrorMessage(msg);
+      errEl.style.display = 'block';
+    }
+
+    async function handleGoogleCredential(response) {
+      if (googleAuthInFlight) return;
+      const t = i18n[lang] || i18n.en;
+      const idToken = response && typeof response.credential === 'string' ? response.credential.trim() : '';
+      if (!idToken) {
+        setGoogleError(t.googleFailed);
+        return;
+      }
+      googleAuthInFlight = true;
+      setGoogleError('');
+      clearRejectedSessionNotice();
+      const loadingEl = document.getElementById('googleLoading');
+      if (loadingEl) loadingEl.style.display = 'block';
+      const reqProvider = selectedMode === 'arianet' ? 'arianet' : 'supabase';
+      const rememberEl = document.getElementById('rememberMe');
+      const rememberMe = rememberEl ? !!rememberEl.checked : true;
+      try {
+        const res = await fetch('/api/auth/login/google', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            id_token: idToken,
+            cloud_provider: reqProvider,
+            rememberMe: rememberMe
+          })
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data.user) {
+          throw new Error(data.error || data.message || t.googleFailed);
+        }
+        bumpSessionEpoch(reqProvider);
+        localStorage.setItem('lb_login_scope', (data.user.username || 'user') + ':postgres');
+        window.location.href = '/';
+      } catch (err) {
+        setGoogleError(formatProviderNetworkError(reqProvider, err));
+      } finally {
+        googleAuthInFlight = false;
+        if (loadingEl) loadingEl.style.display = 'none';
+      }
+    }
+
+    function unmountGoogleButton() {
+      const wrap = document.getElementById('googleBtnWrap');
+      if (wrap) wrap.replaceChildren();
+      googleLastMountKey = '';
+      if (googleResizeObserver) {
+        googleResizeObserver.disconnect();
+        googleResizeObserver = null;
+      }
+    }
+
+    function renderGoogleButton(forceRemount) {
+      const t = i18n[lang] || i18n.en;
+      const section = document.getElementById('googleSection');
+      const hintEl = document.getElementById('googleOriginHint');
+      const wrap = document.getElementById('googleBtnWrap');
+      if (!section || !hintEl || !wrap) return;
+
+      const shouldShow = (selectedMode !== 'local') && authMode === 'signin' && !!googleWebClientID && isSelectedProviderConfigured();
+      if (!shouldShow) {
+        section.style.display = 'none';
+        hintEl.style.display = 'none';
+        setGoogleError('');
+        unmountGoogleButton();
+        return;
+      }
+
+      section.style.display = 'block';
+      if (isUnsupportedGoogleHttpOrigin()) {
+        unmountGoogleButton();
+        wrap.style.display = 'none';
+        hintEl.textContent = t.googleHttpOriginHint;
+        hintEl.style.display = 'block';
+        return;
+      }
+
+      hintEl.style.display = 'none';
+      wrap.style.display = 'flex';
+      const width = clampedGoogleButtonWidth(document.getElementById('loginForm') || wrap);
+      const mountKey = `${lang}|${theme}|${authMode}|${selectedMode}|${googleWebClientID}|${width}`;
+      if (!forceRemount && mountKey === googleLastMountKey) return;
+      googleLastMountKey = mountKey;
+      googleLastWidth = width;
+
+      if (!googleResizeObserver && typeof ResizeObserver !== 'undefined') {
+        const target = document.getElementById('loginForm') || wrap;
+        googleResizeObserver = new ResizeObserver(() => {
+          const nextW = clampedGoogleButtonWidth(target);
+          if (Math.abs(nextW - googleLastWidth) >= 8) {
+            renderGoogleButton(true);
+          }
+        });
+        googleResizeObserver.observe(target);
+      }
+
+      loadGoogleIdentityScript().then(() => {
+        if (mountKey !== googleLastMountKey) return;
+        wrap.replaceChildren();
+        enforceGoogleIframeColorScheme(wrap);
+        window.google.accounts.id.initialize({
+          client_id: googleWebClientID,
+          callback: handleGoogleCredential,
+          auto_select: false,
+          cancel_on_tap_outside: true
+        });
+        window.google.accounts.id.renderButton(wrap, {
+          theme: theme === 'light' ? 'outline' : 'filled_black',
+          size: 'large',
+          shape: 'rectangular',
+          logo_alignment: 'left',
+          text: 'continue_with',
+          width: width,
+          locale: lang === 'fa' ? 'fa' : 'en'
+        });
+        enforceGoogleIframeColorScheme(wrap);
+      }).catch(() => {
+        setGoogleError(t.googleLoadError);
+      });
+    }
 
     function providerDisplayName(mode) {
       const m = mode || selectedMode;
@@ -727,11 +1078,17 @@
       document.getElementById('submitLabel').textContent = authMode === 'signup' ? (isLocal ? t.signup : t.cloudSignup) : t.signin;
       document.getElementById('switchPrompt').textContent = authMode === 'signup' ? t.haveAccount : (isLocal ? t.needAccount : t.needCloudAccount);
       document.getElementById('switchModeBtn').textContent = authMode === 'signup' ? t.signinLink : t.signupLink;
+
+      const rememberRow = document.getElementById('rememberRow');
+      if (rememberRow) rememberRow.style.display = (authMode === 'signin') ? 'flex' : 'none';
+      renderGoogleButton(false);
     }
 
     function toggleAuthMode() {
       if (selectedMode !== 'local' && !isSelectedProviderSignupEnabled()) return;
       authMode = authMode === 'signup' ? 'signin' : 'signup';
+      clearRejectedSessionNotice();
+      setGoogleError('');
       document.getElementById('errBox').classList.remove('show');
       document.getElementById('okBox').classList.remove('show');
       updateAuthUI();
@@ -743,6 +1100,8 @@
       dbType = selectedMode === 'local' ? 'local' : 'postgres';
       localStorage.setItem('lb_auth_mode', selectedMode);
       localStorage.setItem('lb_db_type', dbType);
+      clearRejectedSessionNotice();
+      setGoogleError('');
       document.getElementById('errBox').classList.remove('show');
       document.getElementById('okBox').classList.remove('show');
       updateAuthUI();
@@ -769,11 +1128,13 @@
         supabaseAuthEnabled = !!cfg.supabase_auth_enabled;
         turnstileSiteKey = cfg.turnstile_site_key || '';
         turnstileEnabled = (typeof cfg.turnstile_enabled === 'boolean') ? cfg.turnstile_enabled : !!turnstileSiteKey;
+        googleWebClientID = (cfg.google_web_client_id || '').trim();
         if (!localStorage.getItem('lb_auth_mode') && !localStorage.getItem('lb_db_type')) {
           if (cloudProvider === 'arianet') selectedMode = 'arianet';
         }
       } catch {}
-      setMode(selectedMode);
+      updateAuthUI();
+      showRejectedSessionNotice();
       clearTimeout(pgPollTimer);
       if (pgStatus === 'connecting') {
         pgPollTimer = setTimeout(loadConfig, 1500);
@@ -869,6 +1230,7 @@
     });
 
     applyPrefs();
+    showRejectedSessionNotice();
     loadConfig();
 
     document.getElementById('loginForm').addEventListener('submit', async (e) => {
@@ -878,17 +1240,23 @@
       const btn = document.getElementById('submitBtn');
       const span = document.getElementById('submitLabel');
       const t = i18n[lang] || i18n.en;
+      clearRejectedSessionNotice();
+      setGoogleError('');
       errBox.classList.remove('show');
       okBox.classList.remove('show');
       btn.disabled = true;
       span.textContent = authMode === 'signup' ? t.signingUp : t.signingIn;
 
       try {
+        const rememberEl = document.getElementById('rememberMe');
         const payload = {
           username: document.getElementById('username').value.trim(),
           password: document.getElementById('password').value,
           db_type: selectedMode === 'local' ? 'local' : 'postgres'
         };
+        if (authMode === 'signin') {
+          payload.rememberMe = rememberEl ? !!rememberEl.checked : true;
+        }
         if (selectedMode !== 'local') {
           payload.cloud_provider = selectedMode;
         }
@@ -946,13 +1314,15 @@
           return;
         }
         const scopeDialect = (data.db_type || dbType) === 'local' ? 'sqlite' : 'postgres';
+        bumpSessionEpoch(selectedMode);
+        clearRejectedSessionNotice();
         localStorage.setItem('lb_login_scope', (data.username || payload.username) + ':' + scopeDialect);
         window.location.href = '/';
       } catch (err) {
         if (authMode === 'signup' && dbType !== 'local') {
           resetTurnstileWidget(signupTurnstileId);
         }
-        errBox.textContent = err.message;
+        errBox.textContent = formatProviderNetworkError(selectedMode, err);
         errBox.classList.add('show');
         btn.disabled = false;
         span.textContent = authMode === 'signup' ? (dbType === 'local' ? t.signup : t.cloudSignup) : t.signin;

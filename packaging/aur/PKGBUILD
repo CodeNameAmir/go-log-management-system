@@ -1,0 +1,23 @@
+# Maintainer: Amir <codenameamir@users.noreply.github.com>
+pkgname=logbook-bin
+pkgver=2.2.4
+pkgrel=1
+pkgdesc="LogBook - Self-hosted and cloud-synced log management system with system tray"
+arch=('x86_64')
+url="https://github.com/CodeNameAmir/go-log-management-system"
+license=('MIT')
+depends=('gtk3' 'libayatana-appindicator')
+provides=('logbook')
+conflicts=('logbook')
+source=("logbook-${pkgver}-linux-amd64.tar.gz::${url}/releases/download/v${pkgver}/logbook-portable-linux-amd64.tar.gz"
+        "logbook.desktop::https://raw.githubusercontent.com/CodeNameAmir/go-log-management-system/v${pkgver}/packaging/linux/logbook.desktop"
+        "logbook.png::https://raw.githubusercontent.com/CodeNameAmir/go-log-management-system/v${pkgver}/web/static/logo.png")
+sha256sums=('SKIP'
+            'SKIP'
+            'SKIP')
+
+package() {
+  install -Dm755 "${srcdir}/logbook-portable-linux-amd64" "${pkgdir}/usr/bin/logbook"
+  install -Dm644 "${srcdir}/logbook.desktop" "${pkgdir}/usr/share/applications/logbook.desktop"
+  install -Dm644 "${srcdir}/logbook.png" "${pkgdir}/usr/share/icons/hicolor/128x128/apps/logbook.png"
+}

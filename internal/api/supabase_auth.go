@@ -8,12 +8,51 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"math/big"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 	"time"
 )
+
+var verboseMetaLineRe = regexp.MustCompile(`(?i)^\s*(url|headers|code|hint|details)\s*:`)
+var verboseMetaSuffixRe = regexp.MustCompile(`(?i)(?:^|[\s;|,(]+)(url|headers|code|hint|details)\s*:\s*.*$`)
+
+// cleanErrorMessage removes verbose Supabase/PostgREST metadata lines and suffixes
+// (URL:, Headers:, Code:, Hint:, Details:) from user-facing error strings.
+func cleanErrorMessage(raw string) string {
+	raw = strings.ReplaceAll(raw, "\r\n", "\n")
+	lines := strings.Split(raw, "\n")
+	kept := make([]string, 0, len(lines))
+	for _, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" {
+			continue
+		}
+		if verboseMetaLineRe.MatchString(trimmed) {
+			continue
+		}
+		trimmed = strings.TrimSpace(verboseMetaSuffixRe.ReplaceAllString(trimmed, ""))
+		if trimmed != "" {
+			kept = append(kept, trimmed)
+		}
+	}
+	cleaned := strings.Join(kept, " ")
+	cleaned = strings.TrimSpace(strings.Trim(cleaned, ".;|-"))
+	if cleaned == "" {
+		return "Authentication error"
+	}
+	return cleaned
+}
+
+func providerDisplayName(provider string) string {
+	if NormalizeCloudProvider(provider) == CloudProviderArianet {
+		return "Arianet"
+	}
+	return "Supabase"
+}
 
 const (
 	defaultTurnstileVerifyURL = "https://challenges.cloudflare.com/turnstile/v0/siteverify"
@@ -136,7 +175,7 @@ func NewCloudAuthClient(provider, baseURL, anonKey, serviceRoleKey string) *Supa
 		baseURL:        strings.TrimRight(strings.TrimSpace(baseURL), "/"),
 		anonKey:        strings.TrimSpace(anonKey),
 		serviceRoleKey: strings.TrimSpace(serviceRoleKey),
-		httpClient:     &http.Client{Timeout: 15 * time.Second},
+		httpClient:     &http.Client{Timeout: 30 * time.Second},
 	}
 }
 
@@ -201,6 +240,11 @@ func (c *SupabaseClient) CallPublicAuth(ctx context.Context, payload map[string]
 
 	trimmed := bytes.TrimSpace(respBody)
 	if len(trimmed) == 0 || !json.Valid(trimmed) {
+		snippet := string(trimmed)
+		if len(snippet) > 200 {
+			snippet = snippet[:200]
+		}
+		slog.Warn("public-auth returned non-JSON response", "provider", c.providerName(), "status", resp.StatusCode, "body_len", len(trimmed), "snippet", snippet)
 		return 0, nil, fmt.Errorf("%s public-auth returned invalid non-JSON response (status %d)", c.providerName(), resp.StatusCode)
 	}
 	return resp.StatusCode, trimmed, nil

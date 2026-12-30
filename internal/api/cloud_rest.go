@@ -845,11 +845,12 @@ func (s *Server) cloudRPCFor(r *http.Request) (*cloudRPCStore, bool) {
 	if s.remoteDBFor(r) != nil {
 		return nil, false
 	}
-	client, _ := s.authClientFor(s.requestCloudProvider(r))
+	provider := s.requestCloudProvider(r)
+	client, resolvedProvider := s.authClientFor(provider)
 	if client == nil || !client.Enabled() {
 		return nil, false
 	}
-	sessCookie, err := r.Cookie(sessionKey)
+	sessCookie, err := r.Cookie(sessionCookieName(resolvedProvider))
 	if err != nil || strings.TrimSpace(sessCookie.Value) == "" {
 		return nil, false
 	}

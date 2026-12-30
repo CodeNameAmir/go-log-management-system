@@ -1,0 +1,19 @@
+pkgbase = logbook-bin
+	pkgdesc = LogBook - Self-hosted and cloud-synced log management system with system tray
+	pkgver = 2.2.4
+	pkgrel = 1
+	url = https://github.com/CodeNameAmir/go-log-management-system
+	arch = x86_64
+	license = MIT
+	depends = gtk3
+	depends = libayatana-appindicator
+	provides = logbook
+	conflicts = logbook
+	source = logbook-2.2.4-linux-amd64.tar.gz::https://github.com/CodeNameAmir/go-log-management-system/releases/download/v2.2.4/logbook-portable-linux-amd64.tar.gz
+	source = logbook.desktop::https://raw.githubusercontent.com/CodeNameAmir/go-log-management-system/v2.2.4/packaging/linux/logbook.desktop
+	source = logbook.png::https://raw.githubusercontent.com/CodeNameAmir/go-log-management-system/v2.2.4/web/static/logo.png
+	sha256sums = SKIP
+	sha256sums = SKIP
+	sha256sums = SKIP
+
+pkgname = logbook-bin

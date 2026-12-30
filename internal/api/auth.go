@@ -1,14 +1,20 @@
 package api
 
 import (
+	"bytes"
+	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"log/slog"
+	"mime"
 	"net"
 	"net/http"
+	"net/url"
 	"strings"
+	"sync"
 	"time"
 
 	"golang.org/x/crypto/bcrypt"
@@ -18,11 +24,179 @@ import (
 )
 
 const (
-	sessionKey       = "session_token"
-	dbTypeKey        = "db_type"
-	cloudProviderKey = "cloud_provider"
-	sessionDuration  = 7 * 24 * time.Hour
+	sessionKey         = "lb_session"
+	sessionKeyArianet  = "lb_session_arianet"
+	rememberKey        = "lb_remember"
+	rememberKeyArianet = "lb_remember_arianet"
+	dbTypeKey          = "db_type"
+	cloudProviderKey   = "cloud_provider"
+	rememberSessionTTL = 30 * 24 * time.Hour // 2592000s (30 days)
+	shortSessionTTL    = 12 * time.Hour      // 43200s (12 hours)
+	sessionDuration    = rememberSessionTTL
+	maxGoogleIDTokLen  = 8192
 )
+
+func sessionCookieName(provider string) string {
+	if strings.EqualFold(strings.TrimSpace(provider), CloudProviderArianet) {
+		return sessionKeyArianet
+	}
+	return sessionKey
+}
+
+func rememberCookieName(provider string) string {
+	if strings.EqualFold(strings.TrimSpace(provider), CloudProviderArianet) {
+		return rememberKeyArianet
+	}
+	return rememberKey
+}
+
+func sessionTTL(rememberMe bool) time.Duration {
+	if rememberMe {
+		return rememberSessionTTL
+	}
+	return shortSessionTTL
+}
+
+func sessionCacheKey(provider, tokHash string) string {
+	p := strings.ToLower(strings.TrimSpace(provider))
+	if p == "" {
+		p = CloudProviderLocal
+	}
+	return p + ":" + tokHash
+}
+
+func parseStrictOptionalBool(raw json.RawMessage, defaultVal bool) (bool, error) {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		return defaultVal, nil
+	}
+	if bytes.Equal(trimmed, []byte("true")) {
+		return true, nil
+	}
+	if bytes.Equal(trimmed, []byte("false")) {
+		return false, nil
+	}
+	return false, errors.New("rememberMe must be a boolean")
+}
+
+func isSecureRequest(r *http.Request) bool {
+	if r == nil {
+		return false
+	}
+	if r.TLS != nil {
+		return true
+	}
+	return strings.EqualFold(strings.TrimSpace(r.Header.Get("X-Forwarded-Proto")), "https")
+}
+
+func isJSONContentType(r *http.Request) bool {
+	ct := strings.TrimSpace(r.Header.Get("Content-Type"))
+	if ct == "" {
+		return false
+	}
+	mediaType, _, err := mime.ParseMediaType(ct)
+	if err != nil {
+		return false
+	}
+	return strings.EqualFold(mediaType, "application/json")
+}
+
+func verifySameOriginCSRF(r *http.Request) bool {
+	if strings.EqualFold(strings.TrimSpace(r.Header.Get("Sec-Fetch-Site")), "cross-site") {
+		return false
+	}
+	origin := strings.TrimSpace(r.Header.Get("Origin"))
+	if origin == "" {
+		return true
+	}
+	u, err := url.Parse(origin)
+	if err != nil || u.Host == "" {
+		return false
+	}
+	return strings.EqualFold(u.Host, r.Host)
+}
+
+type ipRateWindow struct {
+	count int
+	reset time.Time
+}
+
+type ipRateLimiter struct {
+	mu      sync.Mutex
+	limit   int
+	window  time.Duration
+	entries map[string]ipRateWindow
+}
+
+func newIPRateLimiter(limit int, window time.Duration) *ipRateLimiter {
+	return &ipRateLimiter{
+		limit:   limit,
+		window:  window,
+		entries: make(map[string]ipRateWindow),
+	}
+}
+
+func (l *ipRateLimiter) Allow(ip string) bool {
+	if l == nil {
+		return true
+	}
+	now := time.Now()
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	ent, ok := l.entries[ip]
+	if !ok || now.After(ent.reset) {
+		l.entries[ip] = ipRateWindow{count: 1, reset: now.Add(l.window)}
+		return true
+	}
+	if ent.count >= l.limit {
+		return false
+	}
+	ent.count++
+	l.entries[ip] = ent
+	return true
+}
+
+func (s *Server) activeSessionProvider(r *http.Request) string {
+	if r != nil {
+		if c, err := r.Cookie(dbTypeKey); err == nil && c.Value == "local" {
+			return CloudProviderLocal
+		}
+		if c, err := r.Cookie(cloudProviderKey); err == nil {
+			p := strings.ToLower(strings.TrimSpace(c.Value))
+			if p == CloudProviderArianet || p == CloudProviderSupabase {
+				return p
+			}
+		}
+	}
+	return s.configuredCloudProvider()
+}
+
+// readSessionCookie returns the session token strictly from the active provider's cookie.
+// Tokens from one provider (e.g. supabase) are never read when the active provider is another (e.g. arianet).
+func (s *Server) readSessionCookie(r *http.Request) (string, string, bool) {
+	provider := s.activeSessionProvider(r)
+	name := sessionCookieName(provider)
+	c, err := r.Cookie(name)
+	if err != nil || strings.TrimSpace(c.Value) == "" {
+		return "", provider, false
+	}
+	return strings.TrimSpace(c.Value), provider, true
+}
+
+func (s *Server) readRememberPreference(r *http.Request, provider string) bool {
+	if r == nil {
+		return true
+	}
+	c, err := r.Cookie(rememberCookieName(provider))
+	if err != nil {
+		return true
+	}
+	val := strings.ToLower(strings.TrimSpace(c.Value))
+	if val == "0" || val == "false" {
+		return false
+	}
+	return true
+}
 
 func hashToken(raw string) string {
 	sum := sha256.Sum256([]byte(raw))
@@ -57,24 +231,25 @@ func randomHexToken(nBytes int) (string, error) {
 }
 
 // RequireAuth verifies the persistent session cookie against the active database's sessions table,
-// using a short-lived in-memory cache to avoid a remote DB round-trip on every request.
+// using a short-lived in-memory cache keyed by provider + token hash to avoid cross-provider collisions.
 func (s *Server) RequireAuth(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		cookie, err := r.Cookie(sessionKey)
-		if err != nil || cookie.Value == "" {
+		rawToken, provider, ok := s.readSessionCookie(r)
+		if !ok {
 			respondUnauthorized(w, r)
 			return
 		}
 
-		tokHash := hashToken(cookie.Value)
+		tokHash := hashToken(rawToken)
+		cacheKey := sessionCacheKey(provider, tokHash)
 		now := time.Now().UTC()
 
 		s.sessMu.RLock()
-		cached, ok := s.sessionCache[tokHash]
+		cached, hit := s.sessionCache[cacheKey]
 		s.sessMu.RUnlock()
 
 		var sess models.Session
-		if ok && now.Sub(cached.cachedAt) < 2*time.Minute && now.Before(cached.sess.ExpiresAt) {
+		if hit && now.Sub(cached.cachedAt) < 2*time.Minute && now.Before(cached.sess.ExpiresAt) {
 			sess = cached.sess
 		} else {
 			db := s.dbFor(r)
@@ -82,20 +257,22 @@ func (s *Server) RequireAuth(next http.HandlerFunc) http.HandlerFunc {
 			sess, err = db.GetSessionByTokenHash(r.Context(), tokHash)
 			if err != nil {
 				s.sessMu.Lock()
-				delete(s.sessionCache, tokHash)
+				delete(s.sessionCache, cacheKey)
 				s.sessMu.Unlock()
 				http.SetCookie(w, &http.Cookie{
-					Name:     sessionKey,
+					Name:     sessionCookieName(provider),
 					Value:    "",
 					Path:     "/",
 					MaxAge:   -1,
 					HttpOnly: true,
+					SameSite: http.SameSiteLaxMode,
+					Secure:   isSecureRequest(r),
 				})
 				respondUnauthorized(w, r)
 				return
 			}
 			s.sessMu.Lock()
-			s.sessionCache[tokHash] = cachedSession{sess: sess, cachedAt: now}
+			s.sessionCache[cacheKey] = cachedSession{sess: sess, cachedAt: now}
 			s.sessMu.Unlock()
 		}
 
@@ -360,13 +537,20 @@ func (s *Server) handleLocalSignup(w http.ResponseWriter, r *http.Request, rawUs
 
 func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		Username      string `json:"username"`
-		Password      string `json:"password"`
-		DBType        string `json:"db_type"`        // "postgres" or "local"
-		CloudProvider string `json:"cloud_provider"` // "supabase" or "arianet"
+		Username      string          `json:"username"`
+		Password      string          `json:"password"`
+		DBType        string          `json:"db_type"`        // "postgres" or "local"
+		CloudProvider string          `json:"cloud_provider"` // "supabase" or "arianet"
+		RememberMe    json.RawMessage `json:"rememberMe"`
 	}
 	if err := readJSON(w, r, &req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid json")
+		return
+	}
+
+	rememberMe, err := parseStrictOptionalBool(req.RememberMe, true)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 
@@ -393,12 +577,12 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusServiceUnavailable, selectedProvider+" is not configured on the server.")
 			return
 		}
-		s.handleCloudLogin(w, r, authClient, selectedProvider, username, password)
+		s.handleCloudLogin(w, r, authClient, selectedProvider, username, password, rememberMe)
 		return
 	}
 
 	if dbType == "postgres" && authClient != nil && authClient.Enabled() {
-		s.handleCloudLogin(w, r, authClient, selectedProvider, username, password)
+		s.handleCloudLogin(w, r, authClient, selectedProvider, username, password, rememberMe)
 		return
 	}
 
@@ -444,14 +628,15 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "session generation failed")
 		return
 	}
-	expiresAt := time.Now().UTC().Add(sessionDuration)
+	ttl := sessionTTL(rememberMe)
+	expiresAt := time.Now().UTC().Add(ttl)
 	if err := db.CreateSession(r.Context(), u.ID, hashToken(rawToken), expiresAt); err != nil {
 		slog.Error("create session", "err", err)
 		writeError(w, http.StatusInternalServerError, "failed to create session")
 		return
 	}
 
-	s.setAuthCookies(w, rawToken, dbType, expiresAt)
+	s.setAuthCookiesFull(w, r, rawToken, dbType, "", rememberMe, expiresAt)
 
 	writeJSON(w, http.StatusOK, map[string]any{
 		"id":                   u.ID,
@@ -463,10 +648,10 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleSupabaseLogin(w http.ResponseWriter, r *http.Request, identifier, password string) {
 	client, provider := s.authClientFor("")
-	s.handleCloudLogin(w, r, client, provider, identifier, password)
+	s.handleCloudLogin(w, r, client, provider, identifier, password, true)
 }
 
-func (s *Server) handleCloudLogin(w http.ResponseWriter, r *http.Request, client *SupabaseClient, provider, identifier, password string) {
+func (s *Server) handleCloudLogin(w http.ResponseWriter, r *http.Request, client *SupabaseClient, provider, identifier, password string, rememberMe bool) {
 	res, err := client.Login(r.Context(), identifier, password)
 	if err != nil {
 		var rpcErr *RPCError
@@ -507,10 +692,12 @@ func (s *Server) handleCloudLogin(w http.ResponseWriter, r *http.Request, client
 		return
 	}
 
-	expiresAt := time.Now().UTC().Add(sessionDuration)
+	ttl := sessionTTL(rememberMe)
+	expiresAt := time.Now().UTC().Add(ttl)
 	tokHash := hashToken(res.Token)
+	cacheKey := sessionCacheKey(provider, tokHash)
 	s.sessMu.Lock()
-	s.sessionCache[tokHash] = cachedSession{
+	s.sessionCache[cacheKey] = cachedSession{
 		sess: models.Session{
 			UserID:    res.User.ID,
 			TokenHash: tokHash,
@@ -520,7 +707,7 @@ func (s *Server) handleCloudLogin(w http.ResponseWriter, r *http.Request, client
 	}
 	s.sessMu.Unlock()
 
-	s.setAuthCookiesWithProvider(w, res.Token, "postgres", provider, expiresAt)
+	s.setAuthCookiesFull(w, r, res.Token, "postgres", provider, rememberMe, expiresAt)
 
 	writeJSON(w, http.StatusOK, map[string]any{
 		"id":                   res.User.ID,
@@ -528,6 +715,137 @@ func (s *Server) handleCloudLogin(w http.ResponseWriter, r *http.Request, client
 		"db_type":              "postgres",
 		"cloud_provider":       provider,
 		"must_change_password": res.User.MustChangePassword,
+	})
+}
+
+func (s *Server) handleGoogleLogin(w http.ResponseWriter, r *http.Request) {
+	if !isJSONContentType(r) {
+		writeError(w, http.StatusUnsupportedMediaType, "Content-Type must be application/json")
+		return
+	}
+	if !verifySameOriginCSRF(r) {
+		writeError(w, http.StatusForbidden, "cross-site request rejected")
+		return
+	}
+	if s.googleRateLimit != nil && !s.googleRateLimit.Allow(clientIPFromRequest(r)) {
+		writeCodeError(w, http.StatusTooManyRequests, "RATE_LIMITED", "Too many Google sign-in attempts. Please try again later.")
+		return
+	}
+
+	var req struct {
+		IDToken       string          `json:"id_token"`
+		CloudProvider string          `json:"cloud_provider"`
+		RememberMe    json.RawMessage `json:"rememberMe"`
+	}
+	if err := readJSON(w, r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid json")
+		return
+	}
+
+	rememberMe, err := parseStrictOptionalBool(req.RememberMe, true)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+
+	idToken := strings.TrimSpace(req.IDToken)
+	if idToken == "" {
+		writeCodeError(w, http.StatusBadRequest, "INVALID_ID_TOKEN", "Google ID token is required")
+		return
+	}
+	if len(idToken) > maxGoogleIDTokLen {
+		writeCodeError(w, http.StatusBadRequest, "INVALID_ID_TOKEN", "Google ID token exceeds maximum length")
+		return
+	}
+
+	client, provider := s.authClientFor(req.CloudProvider)
+	if client == nil || !client.CanPublicAuth() {
+		writeError(w, http.StatusServiceUnavailable, providerDisplayName(provider)+" public-auth is not configured on the server.")
+		return
+	}
+
+	status, body, err := client.CallPublicAuth(r.Context(), map[string]any{
+		"action":   "google_login",
+		"id_token": idToken,
+	})
+	if err != nil {
+		slog.Error("public-auth google_login failed", "provider", provider, "err", err)
+		provName := providerDisplayName(provider)
+		var netErr net.Error
+		if errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &netErr) && netErr.Timeout()) {
+			writeCodeError(w, http.StatusGatewayTimeout, "UPSTREAM_TIMEOUT", "Google authentication timed out for "+provName+". Please try again.")
+			return
+		}
+		errMsg := cleanErrorMessage(err.Error())
+		if strings.Contains(errMsg, "non-JSON response") {
+			writeCodeError(w, http.StatusBadGateway, "UPSTREAM_ERROR", "Google authentication service error for "+provName+" ("+errMsg+")")
+			return
+		}
+		writeCodeError(w, http.StatusBadGateway, "UPSTREAM_ERROR", "Google authentication service error for "+provName+": "+errMsg)
+		return
+	}
+
+	var upstream struct {
+		OK      bool   `json:"ok"`
+		Token   string `json:"token"`
+		Error   string `json:"error"`
+		Message string `json:"message"`
+		Code    string `json:"code"`
+		User    struct {
+			ID                 string `json:"id"`
+			Username           string `json:"username"`
+			MustChangePassword bool   `json:"must_change_password"`
+		} `json:"user"`
+	}
+	if err := json.Unmarshal(body, &upstream); err != nil {
+		writeCodeError(w, http.StatusBadGateway, "UPSTREAM_ERROR", "Invalid authentication response from "+providerDisplayName(provider))
+		return
+	}
+
+	if status < 200 || status >= 300 || !upstream.OK {
+		msg := upstream.Error
+		if msg == "" {
+			msg = upstream.Message
+		}
+		cleaned := cleanErrorMessage(msg)
+		if status >= 400 && status < 500 {
+			writeCodeError(w, status, upstream.Code, cleaned)
+			return
+		}
+		writeCodeError(w, http.StatusBadGateway, "UPSTREAM_ERROR", cleaned)
+		return
+	}
+
+	if strings.TrimSpace(upstream.Token) == "" || strings.TrimSpace(upstream.User.ID) == "" {
+		writeCodeError(w, http.StatusBadGateway, "UPSTREAM_ERROR", "Incomplete authentication response from "+providerDisplayName(provider))
+		return
+	}
+
+	ttl := sessionTTL(rememberMe)
+	expiresAt := time.Now().UTC().Add(ttl)
+	tokHash := hashToken(upstream.Token)
+	cacheKey := sessionCacheKey(provider, tokHash)
+	s.sessMu.Lock()
+	s.sessionCache[cacheKey] = cachedSession{
+		sess: models.Session{
+			UserID:    upstream.User.ID,
+			TokenHash: tokHash,
+			ExpiresAt: expiresAt,
+		},
+		cachedAt: time.Now().UTC(),
+	}
+	s.sessMu.Unlock()
+
+	s.setAuthCookiesFull(w, r, upstream.Token, "postgres", provider, rememberMe, expiresAt)
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"user": map[string]any{
+			"id":                   upstream.User.ID,
+			"username":             upstream.User.Username,
+			"must_change_password": upstream.User.MustChangePassword,
+			"db_type":              "postgres",
+			"cloud_provider":       provider,
+		},
 	})
 }
 
@@ -688,34 +1006,67 @@ func (s *Server) handleResendOTP(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) setAuthCookies(w http.ResponseWriter, rawToken, dbType string, expiresAt time.Time) {
-	s.setAuthCookiesWithProvider(w, rawToken, dbType, "", expiresAt)
+	s.setAuthCookiesFull(w, nil, rawToken, dbType, "", true, expiresAt)
 }
 
 func (s *Server) setAuthCookiesWithProvider(w http.ResponseWriter, rawToken, dbType, provider string, expiresAt time.Time) {
+	s.setAuthCookiesFull(w, nil, rawToken, dbType, provider, true, expiresAt)
+}
+
+func (s *Server) setAuthCookiesFull(w http.ResponseWriter, r *http.Request, rawToken, dbType, provider string, rememberMe bool, expiresAt time.Time) {
+	secure := isSecureRequest(r)
+	maxAge := int(time.Until(expiresAt).Seconds())
+	if maxAge < 0 {
+		maxAge = 0
+	}
+	remVal := "0"
+	if rememberMe {
+		remVal = "1"
+	}
+
+	sessName := sessionCookieName(provider)
+	remName := rememberCookieName(provider)
+
 	http.SetCookie(w, &http.Cookie{
-		Name:     sessionKey,
+		Name:     sessName,
 		Value:    rawToken,
 		Path:     "/",
+		MaxAge:   maxAge,
 		Expires:  expiresAt,
 		HttpOnly: true,
 		SameSite: http.SameSiteLaxMode,
+		Secure:   secure,
+	})
+	http.SetCookie(w, &http.Cookie{
+		Name:     remName,
+		Value:    remVal,
+		Path:     "/",
+		MaxAge:   maxAge,
+		Expires:  expiresAt,
+		HttpOnly: true,
+		SameSite: http.SameSiteLaxMode,
+		Secure:   secure,
 	})
 	http.SetCookie(w, &http.Cookie{
 		Name:     dbTypeKey,
 		Value:    dbType,
 		Path:     "/",
+		MaxAge:   maxAge,
 		Expires:  expiresAt,
 		HttpOnly: true,
 		SameSite: http.SameSiteLaxMode,
+		Secure:   secure,
 	})
 	if provider != "" {
 		http.SetCookie(w, &http.Cookie{
 			Name:     cloudProviderKey,
 			Value:    provider,
 			Path:     "/",
+			MaxAge:   maxAge,
 			Expires:  expiresAt,
 			HttpOnly: true,
 			SameSite: http.SameSiteLaxMode,
+			Secure:   secure,
 		})
 	} else {
 		http.SetCookie(w, &http.Cookie{
@@ -724,26 +1075,32 @@ func (s *Server) setAuthCookiesWithProvider(w http.ResponseWriter, rawToken, dbT
 			Path:     "/",
 			MaxAge:   -1,
 			HttpOnly: true,
+			SameSite: http.SameSiteLaxMode,
+			Secure:   secure,
 		})
 	}
 }
 
 func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
-	if cookie, err := r.Cookie(sessionKey); err == nil && cookie.Value != "" {
-		tokHash := hashToken(cookie.Value)
+	if rawToken, provider, ok := s.readSessionCookie(r); ok {
+		tokHash := hashToken(rawToken)
+		cacheKey := sessionCacheKey(provider, tokHash)
 		s.sessMu.Lock()
-		delete(s.sessionCache, tokHash)
+		delete(s.sessionCache, cacheKey)
 		s.sessMu.Unlock()
 		_ = s.dbFor(r).DeleteSessionByTokenHash(r.Context(), tokHash)
 	}
 
-	for _, name := range []string{sessionKey, dbTypeKey, cloudProviderKey} {
+	secure := isSecureRequest(r)
+	for _, name := range []string{sessionKey, sessionKeyArianet, rememberKey, rememberKeyArianet, dbTypeKey, cloudProviderKey} {
 		http.SetCookie(w, &http.Cookie{
 			Name:     name,
 			Value:    "",
 			Path:     "/",
 			MaxAge:   -1,
 			HttpOnly: true,
+			SameSite: http.SameSiteLaxMode,
+			Secure:   secure,
 		})
 	}
 
@@ -788,11 +1145,12 @@ func (s *Server) handleChangePassword(w http.ResponseWriter, r *http.Request) {
 	userID := getUserID(r)
 	db := s.dbFor(r)
 	if rpc, ok := db.(*cloudRPCStore); ok {
+		provider := s.requestCloudProvider(r)
 		res, err := rpc.client.ChangePassword(r.Context(), rpc.token, req.CurrentPassword, req.NewPassword)
 		if err != nil {
 			var rpcErr *RPCError
 			if errors.As(err, &rpcErr) && (rpcErr.StatusCode == http.StatusUnauthorized || rpcErr.StatusCode == http.StatusBadRequest || rpcErr.StatusCode == http.StatusForbidden) {
-				writeError(w, http.StatusUnauthorized, rpcErr.Message)
+				writeError(w, http.StatusUnauthorized, cleanErrorMessage(rpcErr.Message))
 				return
 			}
 			slog.Error("cloud rpc change password failed", "err", err)
@@ -800,16 +1158,20 @@ func (s *Server) handleChangePassword(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if strings.TrimSpace(res.Token) != "" {
-			expiresAt := time.Now().UTC().Add(sessionDuration)
+			rememberMe := s.readRememberPreference(r, provider)
+			ttl := sessionTTL(rememberMe)
+			expiresAt := time.Now().UTC().Add(ttl)
 			tokHash := hashToken(res.Token)
+			oldKey := sessionCacheKey(provider, hashToken(rpc.token))
+			newKey := sessionCacheKey(provider, tokHash)
 			s.sessMu.Lock()
-			delete(s.sessionCache, hashToken(rpc.token))
-			s.sessionCache[tokHash] = cachedSession{
-				sess: models.Session{UserID: userID, TokenHash: tokHash, ExpiresAt: expiresAt},
+			delete(s.sessionCache, oldKey)
+			s.sessionCache[newKey] = cachedSession{
+				sess:     models.Session{UserID: userID, TokenHash: tokHash, ExpiresAt: expiresAt},
 				cachedAt: time.Now().UTC(),
 			}
 			s.sessMu.Unlock()
-			s.setAuthCookies(w, res.Token, "postgres", expiresAt)
+			s.setAuthCookiesFull(w, r, res.Token, "postgres", provider, rememberMe, expiresAt)
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 		return

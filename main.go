@@ -47,6 +47,7 @@ var (
 	defaultArianetURL       = ""
 	defaultArianetAnonKey   = ""
 	defaultTurnstileSiteKey = ""
+	defaultGoogleWebClientID = ""
 )
 
 // ANSI color codes for terminal output
@@ -73,9 +74,22 @@ var noColor bool
 // quitChan is a global channel used to signal shutdown from the tray menu.
 var quitChan = make(chan os.Signal, 1)
 
+const appName = "logbook"
+
+type appDirs struct {
+	dataDir   string
+	configDir string
+	portable  bool
+}
+
 func main() {
-	baseDir := resolveBaseDir()
-	loadDotEnv(filepath.Join(baseDir, ".env"))
+	dirs := resolveAppDirs()
+	_ = os.MkdirAll(dirs.dataDir, 0o755)
+	_ = os.MkdirAll(dirs.configDir, 0o755)
+
+	baseDir := dirs.dataDir
+	configDir := dirs.configDir
+	loadDotEnv(filepath.Join(configDir, ".env"))
 
 	addr := flag.String("addr", ":8080", "HTTP listen address")
 	pgURL := flag.String("db-url", "", "PostgreSQL connection URL (postgres://...)")
@@ -108,7 +122,7 @@ func main() {
 	supabaseDBURL := os.Getenv("DATABASE_URL")
 	arianetDBURL := os.Getenv("ARIANET_DATABASE_URL")
 
-	configPath := filepath.Join(baseDir, "config.json")
+	configPath := filepath.Join(configDir, "config.json")
 
 	// Load optional configuration from config.json
 	var fileCfg struct {
@@ -239,6 +253,7 @@ func main() {
 		TurnstileSecretKey:     os.Getenv("TURNSTILE_SECRET_KEY"),
 		ResendAPIKey:           os.Getenv("RESEND_API_KEY"),
 		ResendFromEmail:        os.Getenv("RESEND_FROM_EMAIL"),
+		GoogleWebClientID:      envOrDefault("GOOGLE_WEB_CLIENT_ID", defaultGoogleWebClientID),
 	})
 
 	printInfo("Cloud Provider: %s", cloudProvider)
@@ -352,8 +367,8 @@ func main() {
 func onReady() {
 	// Set the tray icon using the embedded .ico file.
 	systray.SetIcon(trayIcon)
-	systray.SetTitle("Logbook")
-	systray.SetTooltip("Log Management System")
+	systray.SetTitle("LogBook")
+	systray.SetTooltip("LogBook - Log Management System")
 
 	openItem := systray.AddMenuItem("Open UI", "Open the web UI in the default browser")
 	copyURLItem := systray.AddMenuItem("Copy Network URL", "Copy the local network URL to clipboard")
@@ -483,23 +498,134 @@ func onExit() {
 	// No additional cleanup needed; main will handle server shutdown.
 }
 
-// resolveBaseDir returns the directory containing the running binary,
-// falling back to the current working directory when invoked via `go run`.
-func resolveBaseDir() string {
+// resolveAppDirs determines writable directories for user data and config.
+//
+// Precedence:
+//  1. Portable mode: if the executable is named with "portable", contains a
+//     portable marker (.portable), or already has logs.db/.env/config.json next
+//     to it in a writable non-system directory, keep everything next to the binary.
+//  2. `go run` / temp build directory: keep using the current working directory.
+//  3. Installed / AppImage mode: use OS standard per-user directories:
+//     - Linux: $XDG_DATA_HOME/logbook and $XDG_CONFIG_HOME/logbook
+//     - Windows: %APPDATA%\logbook
+//     - macOS: ~/Library/Application Support/logbook
+func resolveAppDirs() appDirs {
+	if os.Getenv("APPIMAGE") != "" {
+		return defaultUserAppDirs()
+	}
+
 	exe, err := os.Executable()
-	if err == nil {
-		if resolved, err2 := filepath.EvalSymlinks(exe); err2 == nil {
-			exe = resolved
+	if err != nil {
+		if wd, wdErr := os.Getwd(); wdErr == nil {
+			return appDirs{dataDir: wd, configDir: wd, portable: true}
 		}
-		dir := filepath.Dir(exe)
-		if !strings.Contains(dir, "go-build") && !strings.HasPrefix(dir, os.TempDir()) {
-			return dir
+		return defaultUserAppDirs()
+	}
+	if resolved, err2 := filepath.EvalSymlinks(exe); err2 == nil {
+		exe = resolved
+	}
+	exeDir := filepath.Dir(exe)
+	exeBase := strings.ToLower(filepath.Base(exe))
+
+	if isTempOrGoRunDir(exeDir) {
+		if wd, wdErr := os.Getwd(); wdErr == nil {
+			return appDirs{dataDir: wd, configDir: wd, portable: true}
+		}
+		return defaultUserAppDirs()
+	}
+
+	if !isInstalledBinaryDir(exeDir) && (strings.Contains(exeBase, "portable") || hasPortableMarker(exeDir)) && isDirWritable(exeDir) {
+		return appDirs{
+			dataDir:   exeDir,
+			configDir: exeDir,
+			portable:  true,
+		}
+	}
+
+	return defaultUserAppDirs()
+}
+
+func defaultUserAppDirs() appDirs {
+	switch runtime.GOOS {
+	case "windows":
+		if cfg, err := os.UserConfigDir(); err == nil && cfg != "" {
+			dir := filepath.Join(cfg, appName)
+			return appDirs{dataDir: dir, configDir: dir}
+		}
+	case "darwin":
+		if cfg, err := os.UserConfigDir(); err == nil && cfg != "" {
+			dir := filepath.Join(cfg, appName)
+			return appDirs{dataDir: dir, configDir: dir}
+		}
+	default:
+		dataHome := strings.TrimSpace(os.Getenv("XDG_DATA_HOME"))
+		cfgHome := strings.TrimSpace(os.Getenv("XDG_CONFIG_HOME"))
+		home, _ := os.UserHomeDir()
+		if dataHome == "" && home != "" {
+			dataHome = filepath.Join(home, ".local", "share")
+		}
+		if cfgHome == "" && home != "" {
+			cfgHome = filepath.Join(home, ".config")
+		}
+		if dataHome != "" && cfgHome != "" {
+			return appDirs{
+				dataDir:   filepath.Join(dataHome, appName),
+				configDir: filepath.Join(cfgHome, appName),
+			}
 		}
 	}
 	if wd, err := os.Getwd(); err == nil {
-		return wd
+		return appDirs{dataDir: wd, configDir: wd}
 	}
-	return "."
+	return appDirs{dataDir: ".", configDir: "."}
+}
+
+func isTempOrGoRunDir(dir string) bool {
+	return strings.Contains(dir, "go-build") || strings.HasPrefix(dir, os.TempDir())
+}
+
+func isInstalledBinaryDir(dir string) bool {
+	clean := filepath.Clean(dir)
+	if runtime.GOOS == "windows" {
+		lower := strings.ToLower(clean)
+		for _, env := range []string{"ProgramFiles", "ProgramFiles(x86)", "ProgramW6432"} {
+			if p := strings.TrimSpace(os.Getenv(env)); p != "" {
+				pl := strings.ToLower(filepath.Clean(p))
+				if lower == pl || strings.HasPrefix(lower, pl+string(os.PathSeparator)) {
+					return true
+				}
+			}
+		}
+		return false
+	}
+
+	for _, prefix := range []string{"/usr/", "/bin", "/sbin", "/opt/", "/snap/", "/app/"} {
+		p := strings.TrimSuffix(prefix, "/")
+		if clean == p || strings.HasPrefix(clean, p+string(os.PathSeparator)) {
+			return true
+		}
+	}
+	return false
+}
+
+func hasPortableMarker(dir string) bool {
+	for _, name := range []string{".portable", "portable", "logs.db", ".env", "config.json"} {
+		if _, err := os.Stat(filepath.Join(dir, name)); err == nil {
+			return true
+		}
+	}
+	return false
+}
+
+func isDirWritable(dir string) bool {
+	f, err := os.CreateTemp(dir, ".logbook-write-test-*")
+	if err != nil {
+		return false
+	}
+	name := f.Name()
+	_ = f.Close()
+	_ = os.Remove(name)
+	return true
 }
 
 func envOrDefault(key, fallback string) string {

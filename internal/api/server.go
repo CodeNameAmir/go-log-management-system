@@ -50,6 +50,8 @@ type Server struct {
 	turnstile        *TurnstileClient
 	resend           *ResendClient
 	turnstileSiteKey string
+	googleWebClientID string
+	googleRateLimit  *ipRateLimiter
 }
 
 // Config holds tunables for the HTTP server.
@@ -71,6 +73,7 @@ type Config struct {
 	TurnstileSecretKey     string
 	ResendAPIKey           string
 	ResendFromEmail        string
+	GoogleWebClientID      string
 }
 
 func resolveCloudAuthConfig(cfg Config) (provider, rpcURL, anonKey, serviceRoleKey, pgDSN string) {
@@ -141,9 +144,11 @@ func NewServer(dbLocal, dbRemote database.Storer, broker *Broker, cfg Config) *S
 		supabase:         defaultClient,
 		supabaseClient:   supabaseClient,
 		arianetClient:    arianetClient,
-		turnstile:        NewTurnstileClient(cfg.TurnstileSecretKey),
-		resend:           NewResendClient(cfg.ResendAPIKey, cfg.ResendFromEmail),
-		turnstileSiteKey: strings.TrimSpace(cfg.TurnstileSiteKey),
+		turnstile:         NewTurnstileClient(cfg.TurnstileSecretKey),
+		resend:            NewResendClient(cfg.ResendAPIKey, cfg.ResendFromEmail),
+		turnstileSiteKey:  strings.TrimSpace(cfg.TurnstileSiteKey),
+		googleWebClientID: strings.TrimSpace(cfg.GoogleWebClientID),
+		googleRateLimit:   newIPRateLimiter(20, 15*time.Minute),
 	}
 
 	if err := os.MkdirAll(cfg.UploadDir, 0o755); err != nil {
@@ -154,8 +159,19 @@ func NewServer(dbLocal, dbRemote database.Storer, broker *Broker, cfg Config) *S
 	return s
 }
 
+const contentSecurityPolicy = "default-src 'self'; " +
+	"script-src 'self' 'unsafe-inline' https://accounts.google.com https://challenges.cloudflare.com; " +
+	"style-src 'self' 'unsafe-inline' https://accounts.google.com https://fonts.googleapis.com; " +
+	"font-src 'self' https://fonts.gstatic.com data:; " +
+	"img-src 'self' data: blob: https://lh3.googleusercontent.com; " +
+	"frame-src 'self' https://accounts.google.com https://challenges.cloudflare.com; " +
+	"connect-src 'self' https://accounts.google.com https://oauth2.googleapis.com https://challenges.cloudflare.com; " +
+	"object-src 'none'; base-uri 'self';"
+
 // ServeHTTP implements http.Handler.
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Security-Policy", contentSecurityPolicy)
+	w.Header().Set("X-Content-Type-Options", "nosniff")
 	s.mux.ServeHTTP(w, r)
 }
 
@@ -163,6 +179,7 @@ func (s *Server) routes() {
 	// Auth (public)
 	s.mux.HandleFunc("POST /api/signup", s.handleSignup)
 	s.mux.HandleFunc("POST /api/login", s.handleLogin)
+	s.mux.HandleFunc("POST /api/auth/login/google", s.handleGoogleLogin)
 	s.mux.HandleFunc("POST /api/verify-email", s.handleVerifyEmail)
 	s.mux.HandleFunc("POST /api/resend-otp", s.handleResendOTP)
 	s.mux.HandleFunc("POST /api/logout", s.handleLogout)
@@ -346,8 +363,8 @@ func (s *Server) handleRetryPostgres(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleLoginPage(w http.ResponseWriter, r *http.Request) {
-	if cookie, err := r.Cookie(sessionKey); err == nil && cookie.Value != "" {
-		if _, err := s.dbFor(r).GetSessionByTokenHash(r.Context(), hashToken(cookie.Value)); err == nil {
+	if rawToken, _, ok := s.readSessionCookie(r); ok {
+		if _, err := s.dbFor(r).GetSessionByTokenHash(r.Context(), hashToken(rawToken)); err == nil {
 			http.Redirect(w, r, "/", http.StatusSeeOther)
 			return
 		}
@@ -572,18 +589,20 @@ func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
 		"supabase_auth_enabled":      supabaseConfigured || arianetConfigured,
 		"turnstile_enabled":          turnstileEnabled,
 		"turnstile_site_key":         s.turnstileSiteKey,
+		"google_web_client_id":       s.googleWebClientID,
+		"google_signin_enabled":      s.googleWebClientID != "",
 	})
 }
 
 func (s *Server) handleConfigurePostgres(w http.ResponseWriter, r *http.Request) {
 	// Once Postgres is already connected, require an authenticated session to change it.
 	if s.getRemoteDB() != nil {
-		cookie, err := r.Cookie(sessionKey)
-		if err != nil || cookie.Value == "" {
+		rawToken, _, ok := s.readSessionCookie(r)
+		if !ok {
 			writeError(w, http.StatusUnauthorized, "already configured; sign in to update")
 			return
 		}
-		if _, err := s.dbFor(r).GetSessionByTokenHash(r.Context(), hashToken(cookie.Value)); err != nil {
+		if _, err := s.dbFor(r).GetSessionByTokenHash(r.Context(), hashToken(rawToken)); err != nil {
 			writeError(w, http.StatusUnauthorized, "unauthorized")
 			return
 		}

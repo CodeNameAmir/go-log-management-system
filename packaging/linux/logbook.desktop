@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=LogBook
+GenericName=Log Management System
+Comment=Self-hosted and cloud-synced log management system with system tray
+Exec=logbook
+Icon=logbook
+Terminal=false
+Categories=Utility;Development;
+StartupNotify=true
+Keywords=log;logs;logbook;server;management;
