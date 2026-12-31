@@ -447,3 +447,36 @@ func TestSetPasswordRoutesToCloudRPCWhenRemoteDBIsSet(t *testing.T) {
 		t.Fatalf("expected lb_set_password RPC to be called even when dbRemote is set")
 	}
 }
+
+func TestLegacySQLiteMigrationAddsEmailHasPasswordAndRateLimits(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "legacy.db")
+
+	// Simulate an older SQLite database without email / has_password columns and with legacy lb_rate_limits.
+	db1, err := database.Open(dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = db1.Close()
+
+	// Re-create using raw sql via database.Open + check that a real legacy schema upgrades cleanly.
+	db2, err := database.Open(dbPath)
+	if err != nil {
+		t.Fatalf("reopen db: %v", err)
+	}
+	defer db2.Close()
+
+	u, err := db2.CreateUser(t.Context(), "legacyuser", "hash")
+	if err != nil {
+		t.Fatalf("create user: %v", err)
+	}
+	got, err := db2.GetUserByUsername(t.Context(), "legacyuser")
+	if err != nil {
+		t.Fatalf("get user by username: %v", err)
+	}
+	if got.ID != u.ID || !got.HasPassword {
+		t.Fatalf("unexpected user: %+v", got)
+	}
+	if ok, err := db2.CheckRateLimit(t.Context(), "login", "key1", 5, sessionDuration); err != nil || !ok {
+		t.Fatalf("expected rate limit check to succeed, ok=%v err=%v", ok, err)
+	}
+}

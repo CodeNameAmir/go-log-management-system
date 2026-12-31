@@ -441,6 +441,20 @@ func (db *DB) migrate(ctx context.Context) error {
 			return err
 		}
 	}
+	// Ensure SQLite users table has email and has_password columns on existing DBs.
+	_, _ = db.conn.ExecContext(ctx, `ALTER TABLE users ADD COLUMN email TEXT`)
+	_, _ = db.conn.ExecContext(ctx, `ALTER TABLE users ADD COLUMN has_password INTEGER NOT NULL DEFAULT 1`)
+	// Ensure SQLite lb_rate_limits uses canonical columns (drop/recreate ephemeral legacy table).
+	var legacyRL int
+	if err := db.conn.QueryRowContext(ctx, `SELECT COUNT(*) FROM pragma_table_info('lb_rate_limits') WHERE name = 'scope'`).Scan(&legacyRL); err == nil && legacyRL > 0 {
+		_, _ = db.conn.ExecContext(ctx, `DROP TABLE lb_rate_limits`)
+		_, _ = db.conn.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS lb_rate_limits (
+			bucket_key TEXT PRIMARY KEY,
+			attempt_count INTEGER NOT NULL DEFAULT 1,
+			window_started_at DATETIME NOT NULL,
+			blocked_until DATETIME
+		)`)
+	}
 	return nil
 }
 
@@ -472,20 +486,6 @@ func (db *DB) archiveLegacySQLiteIfNeeded(ctx context.Context) error {
 	slog.Warn("legacy sqlite schema detected; archiving old tables", "suffix", ts)
 	for _, tbl := range []string{"logs", "categories", "users", "attachments"} {
 		_, _ = db.conn.ExecContext(ctx, fmt.Sprintf(`ALTER TABLE %s RENAME TO %s_legacy_%s`, tbl, tbl, ts))
-	}
-	// Ensure SQLite users table has email and has_password columns on existing DBs.
-	_, _ = db.conn.ExecContext(ctx, `ALTER TABLE users ADD COLUMN email TEXT`)
-	_, _ = db.conn.ExecContext(ctx, `ALTER TABLE users ADD COLUMN has_password INTEGER NOT NULL DEFAULT 1`)
-	// Ensure SQLite lb_rate_limits uses canonical columns (drop/recreate ephemeral legacy table).
-	var legacyRL int
-	if err := db.conn.QueryRowContext(ctx, `SELECT COUNT(*) FROM pragma_table_info('lb_rate_limits') WHERE name = 'scope'`).Scan(&legacyRL); err == nil && legacyRL > 0 {
-		_, _ = db.conn.ExecContext(ctx, `DROP TABLE lb_rate_limits`)
-		_, _ = db.conn.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS lb_rate_limits (
-			bucket_key TEXT PRIMARY KEY,
-			attempt_count INTEGER NOT NULL DEFAULT 1,
-			window_started_at DATETIME NOT NULL,
-			blocked_until DATETIME
-		)`)
 	}
 	return nil
 }
