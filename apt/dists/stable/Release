@@ -1,24 +1,24 @@
 Architectures: amd64
 Codename: stable
 Components: main
-Date: Wed, 30 Dec 2026 19:46:24 +0000
+Date: Thu, 31 Dec 2026 12:35:21 +0000
 Description: APT repository for LogBook
 Label: LogBook
 Origin: LogBook
 Suite: stable
 MD5Sum:
- 5c6778a7f77a4f28a9399f2c7950a400              178 Release
- 5600b6076e8b37785ef127fa4edb40ca             1278 main/binary-amd64/Packages
- 0d6aba482a2449b91670de12280cd2dc              594 main/binary-amd64/Packages.gz
+ 59fa696aeb40eb01ad2fc7c984c2dc12              178 Release
+ 6d85732049e24764c12ed41605825d5b             1917 main/binary-amd64/Packages
+ d698d9dffed5eb40d924d4487194e655              701 main/binary-amd64/Packages.gz
 SHA1:
- 886ab5075c6a7663d0bc320e817c697eb4ac3672              178 Release
- d179af6ad6fc4de2df3b0e8fe94ca310ece96229             1278 main/binary-amd64/Packages
- 0fc9961acef72c69d84ef36b5de003c9b44cb3b4              594 main/binary-amd64/Packages.gz
+ 7150f3caf35392c1a49946da10046ae6ec8b0a4d              178 Release
+ 3720f2c77a2d03edd0f5ede9ff3acd0197fc1d4f             1917 main/binary-amd64/Packages
+ fefa06fc39d016f76d91151453320df886c2022d              701 main/binary-amd64/Packages.gz
 SHA256:
- ad7f6835831e055dbca68b67c159c00d8103831535f0361e1a6efd44cb28cf9d              178 Release
- 710c9ae8fa30fb2379f9fc95008ddfc8fb14f97d9071e16df6c9f286a3ce036e             1278 main/binary-amd64/Packages
- e0cd3dd2c98e365b51161832437a52adf22ffe0aa7d6d54bc9305555a5b9088b              594 main/binary-amd64/Packages.gz
+ ee37f697593d44eccace6e1f0a3257e567d098d407e82f60aa9e1b71fef92a5b              178 Release
+ c5ec33d6bbdd16680294b43a8d058b3a67fe2b9895ddbbd383ccfd73389d9209             1917 main/binary-amd64/Packages
+ b1831233a534bd646dc324d1c0ef1aefb815457eafb1a093688603b9336d3471              701 main/binary-amd64/Packages.gz
 SHA512:
- 90c79e508e0ebb4124ea9f6f5b2abadf7f34cf1aca9e3e80e31baab3e59cf874b00900d65546f4d2613e16fb243ff58d56cfb76c174cb6021a6a16a23bffc896              178 Release
- bba2878a127e65d922f4a2ed3718981c9fd0892dd99ea1f00906080faf6b5fa4e42803bea4869598eec08f21c7864b558fea18f46bb8a402892120244e733704             1278 main/binary-amd64/Packages
- 866ad0983df411e1d11b46394376cec5ac1aea60f7a79d34143a18799f6f7f1d7c485ec11717557abaa3a8e5481858a3a87e62425fb0d972bd81613d4904bf87              594 main/binary-amd64/Packages.gz
+ 57333982e8edb5f64bfcae1e15c34b542dc5ab39f7b3bc39429c942e9bad180fa31a083eb46479b3106c72533b4c1ee98d9a4f29fa9a44a0e88c6d26a1819729              178 Release
+ 505b81547adf2720b30aff014e07efb917dad034477f2ecb43d10419d83ea44836da32e8dc1d4acb12a725ba7631cd54b6cc7a06ed7a9963f90c9e4c0d9e0d70             1917 main/binary-amd64/Packages
+ 1b77711e0fce31346733f63a936ef8d2759324d9882eda787c09ce55548e1944d7b987968c8539e8e0eaa3399270fb167167a3ee2558e8787d93423949fe35b9              701 main/binary-amd64/Packages.gz
